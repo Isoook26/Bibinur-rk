@@ -328,14 +328,21 @@ const Fever: React.FC<SceneProps> = ({ lt, t }) => {
       <circle cx={860} cy={360} r={50} fill="#f2ecd0" />
       <line x1={800} y1={260} x2={800} y2={680} stroke={INK} strokeWidth={8} />
       <rect x={0} y={1300} width={W} height={H} fill="#2a2420" />
-      <g transform="translate(540 1250) rotate(-90)">
-        <Hero x={0} y={0} scale={1.05} pose="scared" t={t} skin={interpolateColors(red, [0, 1], [SKIN, "#F2A08A"])} />
+      {/* кровать: подушка слева, герой лежит головой к подушке, одеяло до плеч */}
+      <rect x={60} y={1290} width={980} height={70} fill="#5a3a26" stroke={INK} strokeWidth={8} />
+      <rect x={60} y={1050} width={40} height={420} fill="#5a3a26" stroke={INK} strokeWidth={8} />
+      <ellipse cx={250} cy={1200} rx={170} ry={80} fill="#efe9dc" stroke={INK} strokeWidth={8} />
+      <g transform="translate(840 1170) rotate(-90) scale(0.95)">
+        <Hero x={0} y={0} scale={1} pose="scared" t={t} skin={interpolateColors(red, [0, 1], [SKIN, "#F2A08A"])} />
       </g>
-      <rect x={40} y={1180} width={1000} height={260} rx={40} fill="#7d4b6a" stroke={INK} strokeWidth={10} />
-      {Array.from({ length: 6 }, (_, i) => (
-        <rect key={i} x={60 + i * 160} y={1200} width={120} height={220} fill={i % 2 ? "#8d5a7a" : "#6e3f5d"} />
+      <path d="M 410 1120 Q 420 1080 470 1075 L 1030 1075 L 1040 1300 L 400 1300 Z" fill="#7d4b6a" stroke={INK} strokeWidth={10} />
+      {Array.from({ length: 5 }, (_, i) => (
+        <rect key={i} x={440 + i * 120} y={1095} width={80} height={190} fill={i % 2 ? "#8d5a7a" : "#6e3f5d"} />
       ))}
-      <rect x={20} y={1440} width={1040} height={60} fill="#5a3a26" stroke={INK} strokeWidth={8} />
+      {[[250, 990], [330, 1010], [190, 1030]].map(([x, y], i) => (
+        <path key={i} d={`M ${x} ${y} q 12 22 0 30 q -12 -8 0 -30 z`} fill="#bfe3ff" stroke={INK} strokeWidth={4}
+          transform={`translate(0 ${(lt * 30 + i * 11) % 40})`} opacity={red} />
+      ))}
       <rect x={0} y={0} width={W} height={H} fill="#ff4a2a" opacity={red * 0.12 * (1 + 0.3 * Math.sin(t * 6))} />
     </g>
   );
@@ -452,24 +459,30 @@ const Choice: React.FC<SceneProps> = ({ line, st, t }) => {
       <rect x={20} y={540} width={510} height={840} rx={30} fill="none" stroke="#3E8BFF" strokeWidth={10} />
       <clipPath id="fb"><rect x={550} y={540} width={510} height={840} rx={30} /></clipPath>
       <g clipPath="url(#fb)">
-        <rect x={550} y={540} width={510} height={840} fill="#2a2f3a" />
-        <rect x={550} y={1200} width={510} height={180} fill="#6b665e" />
-        <g transform={`translate(${560 - Math.max(0, st - 1.2) * 60} 0)`}>
-          <rect x={20} y={820} width={520} height={360} rx={20} fill="#5b2f26" stroke={INK} strokeWidth={8} />
-          {Array.from({ length: 4 }, (_, i) => (
+        <rect x={550} y={540} width={510} height={840} fill="#4a4f63" />
+        <rect x={550} y={540} width={510} height={260} fill="#6c6f86" />
+        <g transform={`translate(0 ${Math.sin(t * 20) * 2})`}>
+          <rect x={570} y={820} width={470} height={330} rx={18} fill="#6b2f26" stroke={INK} strokeWidth={8} />
+          <rect x={570} y={800} width={470} height={34} rx={12} fill="#3a1a15" stroke={INK} strokeWidth={6} />
+          {Array.from({ length: 3 }, (_, i) => (
             <g key={i}>
-              <rect x={45 + i * 125} y={860} width={100} height={110} fill="#f2c96b" stroke={INK} strokeWidth={6} />
+              <rect x={592 + i * 150} y={860} width={124} height={120} fill="#f2c96b" stroke={INK} strokeWidth={6} />
               {[0, 1, 2].map((h) => (
-                <circle key={h} cx={65 + i * 125 + h * 30} cy={945} r={20} fill={(i + h) % 2 ? SKIN : "#d4b090"} stroke={INK} strokeWidth={4} />
+                <circle key={h} cx={616 + i * 150 + h * 38} cy={950 - (h % 2) * 18} r={22} fill={(i + h) % 3 ? SKIN : "#d4b090"} stroke={INK} strokeWidth={4} />
               ))}
             </g>
           ))}
-          <circle cx={120} cy={1190} r={40} fill="#222" stroke={INK} strokeWidth={6} />
-          <circle cx={440} cy={1190} r={40} fill="#222" stroke={INK} strokeWidth={6} />
-          {Array.from({ length: 6 }, (_, i) => (
-            <circle key={i} cx={480 + i * 30 + st * 40} cy={780 - i * 60 - (st * 50) % 60} r={40 + i * 14} fill="#d9d9d9" opacity={0.55} />
-          ))}
+          <circle cx={650} cy={1160} r={36} fill="#222" stroke={INK} strokeWidth={6} />
+          <circle cx={960} cy={1160} r={36} fill="#222" stroke={INK} strokeWidth={6} />
         </g>
+        {Array.from({ length: 5 }, (_, i) => {
+          const k = ((st * 0.5 + i * 0.2) % 1);
+          return <circle key={i} cx={1000 + k * 60} cy={760 - k * 220} r={40 + k * 70} fill="#e8e8e8" opacity={0.7 * (1 - k)} />;
+        })}
+        <rect x={550} y={1190} width={510} height={190} fill="#8a8478" />
+        {Array.from({ length: 7 }, (_, i) => (
+          <Citizen key={i} x={590 + i * 72} y={1420 - (i % 2) * 20} s={0.42} coat={["#5a5248", "#46505a", "#6b4a3c"][i % 3]} t={t} phase={i} hat={i % 2 ? "cap" : "bowler"} />
+        ))}
         <rect x={550} y={540} width={510} height={840} fill="#000" opacity={dimB} />
       </g>
       <rect x={550} y={540} width={510} height={840} rx={30} fill="none" stroke="#FF9F1C" strokeWidth={10} />

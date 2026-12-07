@@ -158,6 +158,52 @@ def proportional(toks: list[str], start: float, end: float) -> list[tuple[float,
     return spans
 
 
+def pause_after(ep: dict, i: int, l: dict) -> float:
+    """Пауза после фразы: поле "pause" у строки, иначе по правилам ролика."""
+    if "pause" in l:
+        return float(l["pause"])
+    base = ep.get("pause", 0.3)
+    if i == 0:
+        return base + 0.3          # дать хуку «удариться»
+    if l.get("rule") or l["text"].rstrip().endswith("?"):
+        return base + 0.2
+    return base
+
+
+def insert_pauses(audio: np.ndarray, ep: dict, lines: list[dict], words: list[dict]) -> np.ndarray:
+    """Вставляет тишину между фразами одного дубля: режем в самой тихой точке между ними."""
+    fade = int(0.012 * SR)
+    pieces, cuts, prev = [], [], 0
+    for i in range(len(lines) - 1):
+        a = int(lines[i]["end"] * SR)
+        b = int(min(lines[i + 1]["start"], len(audio) / SR) * SR)
+        if b <= a:
+            b = a + 1
+        win = np.abs(audio[a:b])
+        if len(win) > 64:
+            win = np.convolve(win, np.ones(64) / 64, mode="same")
+        c = a + int(np.argmin(win)) if len(win) else a
+        seg = audio[prev:c].copy()
+        if len(seg) > fade:
+            seg[-fade:] *= np.linspace(1, 0, fade)
+        if pieces and len(seg) > fade:
+            seg[:fade] *= np.linspace(0, 1, fade)
+        pieces += [seg, np.zeros(int(pause_after(ep, i, lines[i]) * SR), dtype=np.float32)]
+        cuts.append((c / SR, pause_after(ep, i, lines[i])))
+        prev = c
+    last = audio[prev:].copy()
+    if len(last) > fade:
+        last[:fade] *= np.linspace(0, 1, fade)
+    pieces.append(last)
+
+    def moved(x: float) -> float:
+        return x + sum(p for c, p in cuts if c < x)
+
+    for x in lines + words:
+        x["start"], x["end"] = moved(x["start"]), moved(x["end"])
+    return np.concatenate(pieces).astype(np.float32)
+
+
 def eleven_request(voice_id: str, body: dict) -> dict:
     req = urllib.request.Request(
         f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/with-timestamps?output_format=mp3_44100_128",
@@ -390,6 +436,7 @@ def main(ep_dir: str) -> None:
             for w, (a, b) in zip(toks, spans):
                 words.append({"w": w, "start": a, "end": max(b, a + 0.05), "line": i, "hl": norm(w) in hl})
             lines.append({**{k: v for k, v in l.items() if k != "say"}, "start": start, "end": end})
+        audio = insert_pauses(audio, ep, lines, words)
         # хук звучит сразу: срезаем тишину в начале, оставляем LEAD_IN
         shift = max(0.0, lines[0]["start"] - LEAD_IN)
         audio = audio[int(shift * SR):]

@@ -43,9 +43,18 @@ npx remotion studio         # живой просмотр в браузере
 - `scripts/test_timings.py` — проверки: все слова на месте, по порядку, ключевые подсвечены, финал не обрезан.
 - `src/Episode.tsx` — композиция: сцена + камера (удар/наезд/тряска) + таймер, прибор, счётчик, правила, субтитры.
 
-## Голос лучше
-RHVoice бесплатный и офлайн, но звучит механически. Для живого голоса — ElevenLabs:
-нужен API-ключ, тогда `build_audio.py` получает и голос, и точные тайминги слов; остальное не меняется.
+## Голос: ElevenLabs
+В `episode.json` эпизода добавь:
+```json
+"tts": "elevenlabs",
+"voiceId": "<id голоса из ElevenLabs → Voices>",
+"model": "eleven_multilingual_v2",
+"speed": 1.0
+```
+Ключ хранится в окружении (Network secret для `api.elevenlabs.io`, заголовок `xi-api-key`) —
+прокси сам подставляет его в запросы; в коде и в чате ключа нет. Локально можно `export ELEVENLABS_API_KEY=...`.
+Тайминги слов берутся из ответа ElevenLabs (точно по символам). Для строк с полем `say` — пропорционально.
+Без `"tts"` используется бесплатный офлайн RHVoice.
 
 ## Требования
 Node 22, Python 3 + numpy + scipy, ffmpeg, RHVoice (`apt install rhvoice rhvoice-russian`).

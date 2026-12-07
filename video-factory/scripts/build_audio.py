@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """episode.json -> public/<slug>/{voice.wav, sfx.wav, timings.json}
 
-Голос: RHVoice, каждая строка отдельно (точные границы строк).
-Слова внутри строки: пропорционально числу слогов (+пауза на пунктуации).
+Голос: ElevenLabs ("tts": "elevenlabs" в episode.json) — тайминги слов из API;
+       иначе RHVoice — тайминги слов пропорционально слогам.
+Каждая строка синтезируется отдельно (точные границы строк).
 Атмосфера: только диегетические звуки (гул, удары, треск, шаги, волны, пульс).
 
 Usage: python3 scripts/build_audio.py episodes/<slug>
 """
+import base64
 import json
+import os
 import re
+import urllib.error
+import urllib.request
 import subprocess
 import sys
 import tempfile
@@ -49,25 +54,75 @@ def write_wav(path: Path, data: np.ndarray) -> None:
         w.writeframes((data * 32767).astype(np.int16).tobytes())
 
 
-def trim(x: np.ndarray, thr: float = 0.012) -> np.ndarray:
+def trim(x: np.ndarray, thr: float = 0.012) -> tuple[np.ndarray, float]:
+    """Срезает тишину по краям. Возвращает (звук, сколько секунд срезано в начале)."""
     idx = np.where(np.abs(x) > thr)[0]
     if len(idx) == 0:
-        return x
+        return x, 0.0
     a = max(0, idx[0] - int(0.02 * SR))
     b = min(len(x), idx[-1] + int(0.05 * SR))
-    return x[a:b]
+    return x[a:b], a / SR
 
 
-def synth(text: str, voice: str, rate: int, tmp: Path, i: int) -> np.ndarray:
-    raw, fx = tmp / f"l{i}.wav", tmp / f"l{i}fx.wav"
-    subprocess.run(["RHVoice-test", "-p", voice, "-r", str(rate), "-o", str(raw)],
+VOICE_FX = ("highpass=f=80,equalizer=f=180:t=q:w=1:g=3,equalizer=f=3500:t=q:w=1.5:g=2,"
+            "acompressor=threshold=-18dB:ratio=3:attack=5:release=80,aresample=48000")
+
+
+def to_wav(src: Path, dst: Path, fx: str) -> np.ndarray:
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-af", fx, "-ac", "1", str(dst)], check=True)
+    return read_wav(dst)
+
+
+Alignment = list[tuple[str, float, float]]  # (символ, начало, конец) в секундах
+
+
+def synth_eleven(text: str, ep: dict, tmp: Path, i: int) -> tuple[np.ndarray, Alignment]:
+    """ElevenLabs /with-timestamps: голос + время каждого символа.
+    Ключ подставляет сетевой прокси окружения (или ELEVENLABS_API_KEY)."""
+    voice_id = ep.get("voiceId", "pNInz6obpgDQGcFmaJgB")
+    body = {
+        "text": text,
+        "model_id": ep.get("model", "eleven_multilingual_v2"),
+        "voice_settings": {"stability": 0.45, "similarity_boost": 0.8, "style": 0.35, "use_speaker_boost": True,
+                           "speed": ep.get("speed", 1.0)},
+    }
+    req = urllib.request.Request(
+        f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/with-timestamps?output_format=mp3_44100_128",
+        data=json.dumps(body).encode(), method="POST",
+        headers={"Content-Type": "application/json", "xi-api-key": os.environ.get("ELEVENLABS_API_KEY", "proxy-injects-key")})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            res = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        sys.exit(f"ElevenLabs {e.code}: {e.read().decode(errors='replace')[:400]}")
+    mp3 = tmp / f"l{i}.mp3"
+    mp3.write_bytes(base64.b64decode(res["audio_base64"]))
+    al = res.get("alignment") or res["normalized_alignment"]
+    chars = list(zip(al["characters"], al["character_start_times_seconds"], al["character_end_times_seconds"]))
+    return to_wav(mp3, tmp / f"l{i}.wav", VOICE_FX.replace("equalizer=f=180:t=q:w=1:g=3,", "")), chars
+
+
+def words_from_alignment(toks: list[str], text: str, chars: Alignment, shift: float) -> list[tuple[float, float]] | None:
+    """Время каждого слова субтитров по таймингам символов. None, если текст не совпал."""
+    spoken = "".join(c for c, _, _ in chars)
+    if spoken.strip() != text.strip():
+        return None
+    out, pos = [], 0
+    for tok in toks:
+        core = tok.replace(" —", "")
+        k = spoken.find(core, pos)
+        if k < 0:
+            return None
+        out.append((chars[k][1] - shift, chars[k + len(core) - 1][2] - shift))
+        pos = k + len(core)
+    return out
+
+
+def synth_rhvoice(text: str, ep: dict, tmp: Path, i: int) -> np.ndarray:
+    raw = tmp / f"l{i}.wav"
+    subprocess.run(["RHVoice-test", "-p", ep.get("voice", "aleksandr-hq"), "-r", str(ep.get("rate", 120)), "-o", str(raw)],
                    input=text.encode(), check=True)
-    # лёгкая «дикторская» обработка: убрать низ, добавить плотности
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-af",
-                    "highpass=f=80,equalizer=f=180:t=q:w=1:g=3,equalizer=f=3500:t=q:w=1.5:g=2,"
-                    "acompressor=threshold=-18dB:ratio=3:attack=5:release=80,aresample=48000",
-                    "-ac", "1", str(fx)], check=True)
-    return trim(read_wav(fx))
+    return to_wav(raw, tmp / f"l{i}fx.wav", VOICE_FX)
 
 
 def word_weight(w: str) -> float:
@@ -211,7 +266,13 @@ def main(ep_dir: str) -> None:
     lines, words = [], []
     with tempfile.TemporaryDirectory() as td:
         for i, l in enumerate(ep["lines"]):
-            clip = synth(l.get("say", l["text"]), ep.get("voice", "aleksandr-hq"), ep.get("rate", 120), Path(td), i)
+            spoken = l.get("say", l["text"])
+            chars: Alignment | None = None
+            if ep.get("tts") == "elevenlabs":
+                clip, chars = synth_eleven(spoken, ep, Path(td), i)
+            else:
+                clip = synth_rhvoice(spoken, ep, Path(td), i)
+            clip, cut = trim(clip)
             start = len(voice) / SR
             voice = np.concatenate([voice, clip])
             end = len(voice) / SR
@@ -219,14 +280,19 @@ def main(ep_dir: str) -> None:
             voice = np.concatenate([voice, np.zeros(int(gap * SR), dtype=np.float32)])
 
             toks = split_words(l["text"])
-            ws = [word_weight(w) for w in toks]
             hl = {norm(h) for h in l.get("hl", [])}
-            acc = start
-            for k, (w, wt) in enumerate(zip(toks, ws)):
-                dur = (end - start) * wt / sum(ws)
-                words.append({"w": w, "start": round(acc, 3), "end": round(acc + dur, 3),
-                              "line": i, "hl": norm(w) in hl})
-                acc += dur
+            exact = words_from_alignment(toks, l["text"], chars, cut) if chars and "say" not in l else None
+            if exact:
+                spans = [(start + max(0.0, a), min(end, start + max(a + 0.05, b))) for a, b in exact]
+            else:  # пропорционально слогам
+                ws = [word_weight(w) for w in toks]
+                spans, acc = [], start
+                for wt in ws:
+                    dur = (end - start) * wt / sum(ws)
+                    spans.append((acc, acc + dur))
+                    acc += dur
+            for w, (a, b) in zip(toks, spans):
+                words.append({"w": w, "start": round(a, 3), "end": round(b, 3), "line": i, "hl": norm(w) in hl})
             lines.append({**{k: v for k, v in l.items() if k != "say"},
                           "start": round(start, 3), "end": round(end, 3)})
 

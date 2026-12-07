@@ -489,7 +489,7 @@ const Choice: React.FC<SceneProps> = ({ line, st, t }) => {
       {box(275, "А", "#3E8BFF", line.focus === "A" || !!line.final)}
       {box(805, "Б", "#FF9F1C", line.focus === "B" || !!line.final)}
       {line.final && (
-        <g transform={`translate(${W / 2} 1780) scale(${interpolate(st, [0, 0.25], [0.6, 1], clamp)})`}>
+        <g transform={`translate(${W / 2} 1690) scale(${interpolate(st, [0, 0.25], [0.6, 1], clamp)})`}>
           <rect x={-420} y={-70} width={840} height={140} rx={70} fill="#FFD21F" stroke={INK} strokeWidth={8} />
           <text x={0} y={22} textAnchor="middle" fontFamily="Mont" fontWeight={900} fontSize={64} fill="#111">ПИШИ В КОММЕНТАХ</text>
         </g>

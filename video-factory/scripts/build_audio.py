@@ -115,9 +115,13 @@ def eleven_whole(spoken: list[str], ep: dict, tmp: Path, cache: Path) -> tuple[n
     """Весь сценарий одним запросом: ровная интонация и громкость, без склеек."""
     full = "\n".join(spoken)
     voice_id = ep.get("voiceId", "nPczCjzI2devNBz1zQrb")
-    body = {"text": full, "model_id": ep.get("model", "eleven_multilingual_v2"),
-            "voice_settings": {"stability": ep.get("stability", 0.4), "similarity_boost": 0.8,
-                               "style": ep.get("style", 0.3), "use_speaker_boost": True, "speed": ep.get("speed", 1.0)}}
+    model = ep.get("model", "eleven_multilingual_v2")
+    if model == "eleven_v3":  # v3: живая подача, понимает теги [whispers], [tense]…; stability только 0 / 0.5 / 1
+        settings = {"stability": ep.get("stability", 0.5)}
+    else:
+        settings = {"stability": ep.get("stability", 0.4), "similarity_boost": 0.8,
+                    "style": ep.get("style", 0.3), "use_speaker_boost": True, "speed": ep.get("speed", 1.0)}
+    body = {"text": full, "model_id": model, "voice_settings": settings}
     key = hashlib.sha1(json.dumps([voice_id, body], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
     cached = cache / f"{key}.json"
     if cached.exists():
@@ -133,6 +137,22 @@ def eleven_whole(spoken: list[str], ep: dict, tmp: Path, cache: Path) -> tuple[n
     if "".join(c for c, _, _ in chars) != full:
         sys.exit("ElevenLabs вернул тайминги не для того текста — проверь episode.json")
     return to_wav(mp3, tmp / "full.wav", "highpass=f=70,aresample=48000"), chars, full
+
+
+TAG = re.compile(r"\[[^\]]*\]")
+
+
+def untag(text: str) -> str:
+    """Текст без тегов интонации ElevenLabs v3: «[whispers] Тихо» -> «Тихо»."""
+    return re.sub(r"\s+", " ", TAG.sub(" ", text)).strip()
+
+
+def tag_mask(full: str) -> list[bool]:
+    m = [False] * len(full)
+    for x in TAG.finditer(full):
+        for k in range(x.start(), x.end()):
+            m[k] = True
+    return m
 
 
 def span_words(full: str, chars: Alignment, lo: int, hi: int, toks: list[str]) -> list[tuple[float, float]] | None:
@@ -423,13 +443,14 @@ def main(ep_dir: str) -> None:
             spoken = [l.get("say", l["text"]) for l in ep["lines"]]
             audio, chars, full = eleven_whole(spoken, ep, Path(td), ep_path / "tts_cache")
         lines, words, pos = [], [], 0
+        tagged = tag_mask(full)
         for i, (l, sp) in enumerate(zip(ep["lines"], spoken)):
             lo, hi = pos, pos + len(sp)
             pos = hi + 1
-            nz = [k for k in range(lo, hi) if not full[k].isspace()]
+            nz = [k for k in range(lo, hi) if not full[k].isspace() and not tagged[k]]
             start, end = chars[nz[0]][1], chars[nz[-1]][2]
             toks = split_words(l["text"])
-            spans = span_words(full, chars, lo, hi, split_words(sp))
+            spans = span_words(full, chars, lo, hi, split_words(untag(sp)))
             if not spans or len(spans) != len(toks):
                 spans = proportional(toks, start, end)
             hl = {norm(h) for h in l.get("hl", [])}

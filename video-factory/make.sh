@@ -37,7 +37,11 @@ for i, l in enumerate(t["lines"]):
     print(f"{i+1:02d}", int((l["start"] + (l["end"] - l["start"]) * 0.7) * 30))
 PY
     ;;
-  full) npx remotion render src/index.ts "$slug" "out/$slug.mp4" --log=error ;;
+  full)
+    npx remotion render src/index.ts "$slug" "out/$slug.raw.mp4" --log=error
+    # громкость под TikTok/Reels: -14 LUFS, пики не выше -1.5 dB
+    ffmpeg -v error -y -i "out/$slug.raw.mp4" -c:v copy -af "loudnorm=I=-14:TP=-1.5:LRA=11" -c:a aac -b:a 192k "out/$slug.mp4"
+    rm "out/$slug.raw.mp4" ;;
   *) echo "режим: full | preview | stills"; exit 1 ;;
 esac
 echo "готово: out/"

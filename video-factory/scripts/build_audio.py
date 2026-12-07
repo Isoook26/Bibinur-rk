@@ -9,6 +9,7 @@
 Usage: python3 scripts/build_audio.py episodes/<slug>
 """
 import base64
+import hashlib
 import json
 import os
 import re
@@ -76,30 +77,42 @@ def to_wav(src: Path, dst: Path, fx: str) -> np.ndarray:
 Alignment = list[tuple[str, float, float]]  # (символ, начало, конец) в секундах
 
 
-def synth_eleven(text: str, ep: dict, tmp: Path, i: int) -> tuple[np.ndarray, Alignment]:
+def synth_eleven(text: str, ep: dict, tmp: Path, i: int, cache: Path) -> tuple[np.ndarray, Alignment]:
     """ElevenLabs /with-timestamps: голос + время каждого символа.
-    Ключ подставляет сетевой прокси окружения (или ELEVENLABS_API_KEY)."""
-    voice_id = ep.get("voiceId", "pNInz6obpgDQGcFmaJgB")
+    Ключ подставляет сетевой прокси окружения (или ELEVENLABS_API_KEY).
+    Ответы кэшируются в episodes/<slug>/tts_cache — повторная сборка не тратит кредиты."""
+    voice_id = ep.get("voiceId", "nPczCjzI2devNBz1zQrb")
     body = {
         "text": text,
         "model_id": ep.get("model", "eleven_multilingual_v2"),
         "voice_settings": {"stability": 0.45, "similarity_boost": 0.8, "style": 0.35, "use_speaker_boost": True,
                            "speed": ep.get("speed", 1.0)},
     }
+    key = hashlib.sha1(json.dumps([voice_id, body], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+    cached = cache / f"{key}.json"
+    if cached.exists():
+        res = json.loads(cached.read_text())
+    else:
+        res = eleven_request(voice_id, body)
+        cache.mkdir(parents=True, exist_ok=True)
+        cached.write_text(json.dumps(res))
+    mp3 = tmp / f"l{i}.mp3"
+    mp3.write_bytes(base64.b64decode(res["audio_base64"]))
+    al = res.get("alignment") or res["normalized_alignment"]
+    chars = list(zip(al["characters"], al["character_start_times_seconds"], al["character_end_times_seconds"]))
+    return to_wav(mp3, tmp / f"l{i}.wav", VOICE_FX.replace("equalizer=f=180:t=q:w=1:g=3,", "")), chars
+
+
+def eleven_request(voice_id: str, body: dict) -> dict:
     req = urllib.request.Request(
         f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/with-timestamps?output_format=mp3_44100_128",
         data=json.dumps(body).encode(), method="POST",
         headers={"Content-Type": "application/json", "xi-api-key": os.environ.get("ELEVENLABS_API_KEY", "proxy-injects-key")})
     try:
         with urllib.request.urlopen(req, timeout=120) as r:
-            res = json.loads(r.read())
+            return json.loads(r.read())
     except urllib.error.HTTPError as e:
         sys.exit(f"ElevenLabs {e.code}: {e.read().decode(errors='replace')[:400]}")
-    mp3 = tmp / f"l{i}.mp3"
-    mp3.write_bytes(base64.b64decode(res["audio_base64"]))
-    al = res.get("alignment") or res["normalized_alignment"]
-    chars = list(zip(al["characters"], al["character_start_times_seconds"], al["character_end_times_seconds"]))
-    return to_wav(mp3, tmp / f"l{i}.wav", VOICE_FX.replace("equalizer=f=180:t=q:w=1:g=3,", "")), chars
 
 
 def words_from_alignment(toks: list[str], text: str, chars: Alignment, shift: float) -> list[tuple[float, float]] | None:
@@ -269,7 +282,7 @@ def main(ep_dir: str) -> None:
             spoken = l.get("say", l["text"])
             chars: Alignment | None = None
             if ep.get("tts") == "elevenlabs":
-                clip, chars = synth_eleven(spoken, ep, Path(td), i)
+                clip, chars = synth_eleven(spoken, ep, Path(td), i, ep_path / "tts_cache")
             else:
                 clip = synth_rhvoice(spoken, ep, Path(td), i)
             clip, cut = trim(clip)
@@ -281,7 +294,10 @@ def main(ep_dir: str) -> None:
 
             toks = split_words(l["text"])
             hl = {norm(h) for h in l.get("hl", [])}
-            exact = words_from_alignment(toks, l["text"], chars, cut) if chars and "say" not in l else None
+            # точные тайминги: по произносимым словам; если их столько же, сколько в субтитре, — сопоставляем по порядку
+            exact = words_from_alignment(split_words(spoken), spoken, chars, cut) if chars else None
+            if exact and len(exact) != len(toks):
+                exact = None
             if exact:
                 spans = [(start + max(0.0, a), min(end, start + max(a + 0.05, b))) for a, b in exact]
             else:  # пропорционально слогам

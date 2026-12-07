@@ -7,6 +7,7 @@ slug = sys.argv[1]
 root = Path(__file__).resolve().parent.parent
 t = json.loads((root / "public" / slug / "timings.json").read_text())
 ep = json.loads((root / "episodes" / slug / "episode.json").read_text())
+ep["lines"] = [l for l in ep["lines"] if not l.get("cut")]  # вырезанные фразы в ролик не входят
 norm = lambda w: re.sub(r"[^\wёЁ]", "", w.lower())
 
 assert len(t["lines"]) == len(ep["lines"]), "потеряны строки"

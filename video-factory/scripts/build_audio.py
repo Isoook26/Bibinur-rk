@@ -199,36 +199,53 @@ def pause_after(ep: dict, i: int, l: dict) -> float:
 
 
 def insert_pauses(audio: np.ndarray, ep: dict, lines: list[dict], words: list[dict]) -> np.ndarray:
-    """Вставляет тишину между фразами одного дубля: режем в самой тихой точке между ними."""
+    """Собирает дубль заново: режет его на фразы в самой тихой точке между ними,
+    выкидывает фразы с "cut": true и вставляет паузы между оставшимися.
+    lines/words правятся на месте (вырезанные удаляются, время сдвигается)."""
     fade = int(0.012 * SR)
-    pieces, cuts, prev = [], [], 0
-    for i in range(len(lines) - 1):
+    n = len(lines)
+    bounds = [0]
+    for i in range(n - 1):
         a = int(lines[i]["end"] * SR)
-        b = int(min(lines[i + 1]["start"], len(audio) / SR) * SR)
-        if b <= a:
-            b = a + 1
+        b = max(a + 1, int(min(lines[i + 1]["start"], len(audio) / SR) * SR))
         win = np.abs(audio[a:b])
         if len(win) > 64:
             win = np.convolve(win, np.ones(64) / 64, mode="same")
-        c = a + int(np.argmin(win)) if len(win) else a
-        seg = audio[prev:c].copy()
-        if len(seg) > fade:
-            seg[-fade:] *= np.linspace(1, 0, fade)
-        if pieces and len(seg) > fade:
+        bounds.append(a + int(np.argmin(win)) if len(win) else a)
+    bounds.append(len(audio))
+
+    keep = [i for i in range(n) if not lines[i].get("cut")]
+    pieces, offset = [], {}
+    pos = 0
+    for j, i in enumerate(keep):
+        seg = audio[bounds[i]:bounds[i + 1]].copy()
+        if len(seg) > 2 * fade:
             seg[:fade] *= np.linspace(0, 1, fade)
-        pieces += [seg, np.zeros(int(pause_after(ep, i, lines[i]) * SR), dtype=np.float32)]
-        cuts.append((c / SR, pause_after(ep, i, lines[i])))
-        prev = c
-    last = audio[prev:].copy()
-    if len(last) > fade:
-        last[:fade] *= np.linspace(0, 1, fade)
-    pieces.append(last)
+            seg[-fade:] *= np.linspace(1, 0, fade)
+        offset[i] = pos / SR - bounds[i] / SR
+        pieces.append(seg)
+        pos += len(seg)
+        if j < len(keep) - 1:
+            gap = np.zeros(int(pause_after(ep, i, lines[i]) * SR), dtype=np.float32)
+            pieces.append(gap)
+            pos += len(gap)
 
-    def moved(x: float) -> float:
-        return x + sum(p for c, p in cuts if c < x)
-
-    for x in lines + words:
-        x["start"], x["end"] = moved(x["start"]), moved(x["end"])
+    new_index = {i: k for k, i in enumerate(keep)}
+    kept_words = []
+    for w in words:
+        if w["line"] in offset:
+            w["start"] += offset[w["line"]]
+            w["end"] += offset[w["line"]]
+            w["line"] = new_index[w["line"]]
+            kept_words.append(w)
+    kept_lines = []
+    for i in keep:
+        l = lines[i]
+        l["start"] += offset[i]
+        l["end"] += offset[i]
+        kept_lines.append(l)
+    lines[:] = kept_lines
+    words[:] = kept_words
     return np.concatenate(pieces).astype(np.float32)
 
 

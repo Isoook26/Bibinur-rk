@@ -31,6 +31,7 @@ npx remotion studio         # живой просмотр в браузере
 | `rule` | карточка «ПРАВИЛО №N» |
 | `sfx` | `boom`, `crack`, `steps`, `waves`, `heart` |
 | `pose` | поза героя: `idle`, `scared`, `run`, `mouth` |
+| `cut` | `true` — вырезать фразу из готовой озвучки без переозвучки (кредиты не тратятся) |
 | `focus` / `final` | финальный экран: подсветить А/Б, показать «пиши в комментах» |
 
 Поля эпизода: `title`, `handle` (ник; пусто — без вотермарка), `voice` (RHVoice: `aleksandr-hq`, `artemiy`, `mikhail`…), `rate` (скорость, %),

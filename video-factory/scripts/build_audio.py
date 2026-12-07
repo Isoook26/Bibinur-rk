@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""episode.json -> public/<slug>/{voice.wav, sfx.wav, timings.json}
+
+Голос: RHVoice, каждая строка отдельно (точные границы строк).
+Слова внутри строки: пропорционально числу слогов (+пауза на пунктуации).
+Атмосфера: только диегетические звуки (гул, удары, треск, шаги, волны, пульс).
+
+Usage: python3 scripts/build_audio.py episodes/<slug>
+"""
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import wave
+from pathlib import Path
+
+import numpy as np
+from scipy.signal import butter, sosfilt
+
+SR = 48000
+LEAD_IN = 0.12      # тишина перед первой фразой: хук должен звучать сразу
+GAP = 0.22          # пауза между фразами
+RULE_GAP = 0.45     # пауза после «правила» и вопросов
+TAIL = 2.0          # хвост после последней фразы: финальный экран выбора
+VOWELS = set("аеёиоуыэюяaeiouy")
+KNOWN_SCENES = {"eruption", "street", "ashfall", "roof", "mouth", "crowd", "sea", "run", "choice"}
+
+
+def read_wav(path: Path) -> np.ndarray:
+    with wave.open(str(path)) as w:
+        sr, n, ch = w.getframerate(), w.getnframes(), w.getnchannels()
+        data = np.frombuffer(w.readframes(n), dtype=np.int16).astype(np.float32) / 32768
+    if ch > 1:
+        data = data.reshape(-1, ch).mean(axis=1)
+    if sr != SR:  # линейный ресэмплинг достаточно для речи
+        x_old = np.linspace(0, 1, len(data), endpoint=False)
+        x_new = np.linspace(0, 1, int(len(data) * SR / sr), endpoint=False)
+        data = np.interp(x_new, x_old, data).astype(np.float32)
+    return data
+
+
+def write_wav(path: Path, data: np.ndarray) -> None:
+    data = np.clip(data, -1, 1)
+    with wave.open(str(path), "w") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes((data * 32767).astype(np.int16).tobytes())
+
+
+def trim(x: np.ndarray, thr: float = 0.012) -> np.ndarray:
+    idx = np.where(np.abs(x) > thr)[0]
+    if len(idx) == 0:
+        return x
+    a = max(0, idx[0] - int(0.02 * SR))
+    b = min(len(x), idx[-1] + int(0.05 * SR))
+    return x[a:b]
+
+
+def synth(text: str, voice: str, rate: int, tmp: Path, i: int) -> np.ndarray:
+    raw, fx = tmp / f"l{i}.wav", tmp / f"l{i}fx.wav"
+    subprocess.run(["RHVoice-test", "-p", voice, "-r", str(rate), "-o", str(raw)],
+                   input=text.encode(), check=True)
+    # лёгкая «дикторская» обработка: убрать низ, добавить плотности
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-af",
+                    "highpass=f=80,equalizer=f=180:t=q:w=1:g=3,equalizer=f=3500:t=q:w=1.5:g=2,"
+                    "acompressor=threshold=-18dB:ratio=3:attack=5:release=80,aresample=48000",
+                    "-ac", "1", str(fx)], check=True)
+    return trim(read_wav(fx))
+
+
+def word_weight(w: str) -> float:
+    core = re.sub(r"[^\wёЁ]", "", w.lower())
+    v = sum(ch in VOWELS for ch in core)
+    v += 2 * sum(ch.isdigit() for ch in core)  # «90» читается длинно
+    weight = max(1.0, float(v))
+    if re.search(r"[.,:;!?—–]$", w) or w in {"—", "–"}:
+        weight += 0.8
+    return weight
+
+
+def split_words(text: str) -> list[str]:
+    # тире — не отдельное слово в субтитрах, приклеиваем к предыдущему
+    out: list[str] = []
+    for tok in text.split():
+        if tok in {"—", "–"} and out:
+            out[-1] += " —"
+        else:
+            out.append(tok)
+    return out
+
+
+def norm(w: str) -> str:
+    return re.sub(r"[^\wёЁ]", "", w.lower())
+
+
+# ---------------------------------------------------------------- SFX ----
+rng = np.random.default_rng(7)
+
+
+def lp(x, f):
+    return sosfilt(butter(2, f, "low", fs=SR, output="sos"), x)
+
+
+def bp(x, lo, hi):
+    return sosfilt(butter(2, [lo, hi], "band", fs=SR, output="sos"), x)
+
+
+def env(n, attack, decay):
+    t = np.arange(n) / SR
+    return np.minimum(1, t / max(attack, 1e-4)) * np.exp(-t / decay)
+
+
+def add(buf, at, sig, gain=1.0):
+    i = int(at * SR)
+    if i >= len(buf):
+        return
+    j = min(len(buf), i + len(sig))
+    buf[i:j] += sig[: j - i] * gain
+
+
+def thump(dur=0.18, f=60, decay=0.05):
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    return np.sin(2 * np.pi * f * t * (1 - 0.3 * t / dur)) * env(n, 0.003, decay)
+
+
+def boom(dur=2.6):
+    n = int(dur * SR)
+    noise = lp(rng.standard_normal(n), 140) * 6
+    sub = np.sin(2 * np.pi * 38 * np.arange(n) / SR)
+    return (noise + sub * 0.9) * env(n, 0.01, 0.7)
+
+
+def crack(dur=0.9):
+    n = int(dur * SR)
+    out = np.zeros(n)
+    for k in range(7):
+        m = int(rng.uniform(0.02, 0.08) * SR)
+        burst = bp(rng.standard_normal(m), 900, 5000) * env(m, 0.001, 0.015)
+        add(out, rng.uniform(0, dur * 0.7), burst, rng.uniform(0.3, 0.8))
+    add(out, 0.15, lp(rng.standard_normal(int(0.7 * SR)), 300) * env(int(0.7 * SR), 0.005, 0.2) * 3, 0.8)
+    return out
+
+
+def step():
+    m = int(0.09 * SR)
+    return lp(rng.standard_normal(m), 600) * env(m, 0.002, 0.02) * 3 + thump(0.09, 90, 0.02) * 0.5
+
+
+def waves(dur):
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    swell = 0.5 + 0.5 * np.sin(2 * np.pi * 0.25 * t - np.pi / 2)
+    return bp(rng.standard_normal(n), 200, 2500) * swell * 0.5
+
+
+def build_sfx(lines: list[dict], total: float) -> np.ndarray:
+    n = int(total * SR)
+    buf = np.zeros(n)
+    t = np.arange(n) / SR
+    # фон: низкий гул вулкана, нарастает к финалу
+    rumble = lp(np.cumsum(rng.standard_normal(n)) * 0.002, 90)
+    rumble /= np.max(np.abs(rumble)) + 1e-9
+    grow = 0.35 + 0.65 * (t / total)
+    buf += rumble * 0.22 * grow + np.sin(2 * np.pi * 41 * t) * 0.035 * grow
+    # шелест падающего пепла с 4-й сцены
+    ash_from = next((l["start"] for l in lines if l["scene"] in ("ashfall",)), total)
+    hiss = bp(rng.standard_normal(n), 2500, 8000) * 0.025
+    buf += hiss * (t > ash_from)
+    for l in lines:
+        s, e = l["start"], l["end"]
+        kind = l.get("sfx")
+        if kind == "boom":
+            add(buf, 0.0 if s < 0.3 else s, boom(), 0.9)
+        elif kind == "crack":
+            add(buf, s + 0.3, crack(), 0.7)
+        elif kind == "steps":
+            x = s
+            while x < e + 0.3:
+                add(buf, x, step(), 0.35)
+                x += 0.28
+        elif kind == "waves":
+            add(buf, s, waves(e - s + 0.5), 0.6)
+        elif kind == "heart":
+            x = s
+            while x < e + 0.3:
+                add(buf, x, thump(0.16, 55, 0.05), 0.55)
+                add(buf, x + 0.2, thump(0.16, 50, 0.05), 0.4)
+                x += 0.85
+    # финальный хвост: последний удар сердца и тишина
+    fade = np.clip((total - t) / 0.8, 0, 1)
+    return buf * fade
+
+
+# --------------------------------------------------------------- main ----
+def main(ep_dir: str) -> None:
+    ep_path = Path(ep_dir)
+    slug = ep_path.name
+    ep = json.loads((ep_path / "episode.json").read_text())
+    root = Path(__file__).resolve().parent.parent
+    out = root / "public" / slug
+    out.mkdir(parents=True, exist_ok=True)
+
+    for i, l in enumerate(ep["lines"]):
+        if l["scene"] not in KNOWN_SCENES:
+            sys.exit(f"Строка {i + 1}: неизвестная сцена '{l['scene']}'. Доступны: {sorted(KNOWN_SCENES)}")
+
+    voice = np.zeros(int(LEAD_IN * SR), dtype=np.float32)
+    lines, words = [], []
+    with tempfile.TemporaryDirectory() as td:
+        for i, l in enumerate(ep["lines"]):
+            clip = synth(l.get("say", l["text"]), ep.get("voice", "aleksandr-hq"), ep.get("rate", 120), Path(td), i)
+            start = len(voice) / SR
+            voice = np.concatenate([voice, clip])
+            end = len(voice) / SR
+            gap = RULE_GAP if (l.get("rule") or l["text"].rstrip().endswith("?")) else GAP
+            voice = np.concatenate([voice, np.zeros(int(gap * SR), dtype=np.float32)])
+
+            toks = split_words(l["text"])
+            ws = [word_weight(w) for w in toks]
+            hl = {norm(h) for h in l.get("hl", [])}
+            acc = start
+            for k, (w, wt) in enumerate(zip(toks, ws)):
+                dur = (end - start) * wt / sum(ws)
+                words.append({"w": w, "start": round(acc, 3), "end": round(acc + dur, 3),
+                              "line": i, "hl": norm(w) in hl})
+                acc += dur
+            lines.append({**{k: v for k, v in l.items() if k != "say"},
+                          "start": round(start, 3), "end": round(end, 3)})
+
+    total = len(voice) / SR + TAIL
+    voice = np.concatenate([voice, np.zeros(int(TAIL * SR), dtype=np.float32)])
+    voice = voice / (np.max(np.abs(voice)) + 1e-9) * 0.9
+    write_wav(out / "voice.wav", voice)
+    sfx = build_sfx(lines, total)
+    sfx = sfx / (np.max(np.abs(sfx)) + 1e-9) * 0.8
+    write_wav(out / "sfx.wav", sfx)
+
+    timings = {
+        "slug": slug,
+        "title": ep.get("title", ""),
+        "handle": ep.get("handle", ""),
+        "gaugeLabel": ep.get("gaugeLabel", ""),
+        "duration": round(total, 3),
+        "lines": lines,
+        "words": words,
+    }
+    (out / "timings.json").write_text(json.dumps(timings, ensure_ascii=False, indent=1))
+    print(f"{slug}: {len(lines)} фраз, {len(words)} слов, {total:.1f} с -> {out}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    main(sys.argv[1])

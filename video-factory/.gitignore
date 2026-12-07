@@ -1,0 +1,6 @@
+node_modules/
+out/
+# генерируется make.sh
+public/*/
+!public/fonts/
+src/registry.generated.ts

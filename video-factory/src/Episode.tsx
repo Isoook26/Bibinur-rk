@@ -1,0 +1,62 @@
+import React from "react";
+import { AbsoluteFill, Audio, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
+import "./fonts";
+import { SCENES } from "./scenes";
+import { H, Timings, W } from "./types";
+import { Captions, Gauge, Handle, keyed, RuleCard, SceneCounter, TimerPill } from "./ui/Overlays";
+
+const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
+
+export const Episode: React.FC<{ timings: Timings }> = ({ timings }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const t = frame / fps;
+  const { lines, words } = timings;
+
+  // текущая фраза держится до начала следующей
+  let idx = 0;
+  lines.forEach((l, i) => { if (l.start <= t) idx = i; });
+  const line = lines[idx];
+  const lt = t - line.start;
+
+  // сцена = подряд идущие фразы с одним scene
+  let sceneStart = idx;
+  while (sceneStart > 0 && lines[sceneStart - 1].scene === line.scene) sceneStart--;
+  const st = t - lines[sceneStart].start;
+  const sceneOrder: number[] = [];
+  lines.forEach((l, i) => { if (i === 0 || lines[i - 1].scene !== l.scene) sceneOrder.push(i); });
+  const sceneNo = sceneOrder.indexOf(sceneStart) + 1;
+
+  const Scene = SCENES[line.scene];
+  if (!Scene) throw new Error(`Неизвестная сцена "${line.scene}". Есть: ${Object.keys(SCENES).join(", ")}`);
+
+  // камера: «удар» на смене сцены, медленный наезд, тряска на взрывах/треске
+  const punch = interpolate(st, [0, 0.22], [1.07, 1], clamp);
+  const push = 1 + Math.min(st, 8) * 0.006;
+  const shakeAmp = line.sfx === "boom" ? interpolate(lt, [0, 1.6], [26, 3], clamp)
+    : line.sfx === "crack" ? interpolate(lt, [0.3, 0.5, 1.3], [0, 18, 0], clamp) : 2;
+  const sx = Math.sin(t * 47) * shakeAmp;
+  const sy = Math.cos(t * 53) * shakeAmp;
+
+  const ruleNo = lines.slice(0, idx + 1).filter((l) => l.rule).length;
+  const captionY = line.scene === "choice" ? 1420 : line.scene === "mouth" ? 1560 : 1440;
+
+  return (
+    <AbsoluteFill style={{ backgroundColor: "#000", overflow: "hidden" }}>
+      <AbsoluteFill style={{ transform: `translate(${sx}px, ${sy}px) scale(${punch * push})` }}>
+        <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`}>
+          <Scene line={line} lt={lt} st={st} t={t} lineInScene={idx - sceneStart} />
+        </svg>
+      </AbsoluteFill>
+      <AbsoluteFill style={{ background: "radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,0.55) 100%)" }} />
+      <TimerPill value={keyed(lines, "timer", t)} t={t} />
+      <Gauge value={keyed(lines, "gauge", t)} label={timings.gaugeLabel} t={t} />
+      <SceneCounter n={sceneNo} total={sceneOrder.length} />
+      {line.rule && <RuleCard n={ruleNo} text={line.rule} lt={lt} fps={fps} />}
+      <Captions words={words} lineIdx={idx} t={t} fps={fps} y={captionY} />
+      <Handle text={timings.handle} />
+      <Audio src={staticFile(`${timings.slug}/voice.wav`)} />
+      <Audio src={staticFile(`${timings.slug}/sfx.wav`)} volume={0.55} />
+    </AbsoluteFill>
+  );
+};

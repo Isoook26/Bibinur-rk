@@ -1,0 +1,147 @@
+import React from "react";
+import { interpolate, spring } from "remotion";
+import { Line, Timings, W, Word } from "../types";
+
+const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
+const YELLOW = "#FFD21F";
+const RED = "#FF3B30";
+
+/** Значение ключа (timer/gauge) в момент t: линейно между фразами, где он задан. */
+export function keyed(lines: Line[], key: "timer" | "gauge", t: number): number | null {
+  const pts = lines.filter((l) => typeof l[key] === "number").map((l) => [l.start, l[key] as number]);
+  if (!pts.length || t < pts[0][0]) return null;
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  if (pts.length === 1) return ys[0];
+  return interpolate(t, xs, ys, clamp);
+}
+
+/** Субтитры: 2–3 слова, текущее слово — жёлтое, ключевые — красные. */
+export const Captions: React.FC<{ words: Word[]; lineIdx: number; t: number; fps: number; y: number }> = ({ words, lineIdx, t, fps, y }) => {
+  const ws = words.filter((w) => w.line === lineIdx);
+  if (!ws.length) return null;
+  const chunks: Word[][] = [];
+  let cur: Word[] = [];
+  for (const w of ws) {
+    cur.push(w);
+    if (cur.length === 3 || /[.,:;!?—]$/.test(w.w)) {
+      chunks.push(cur);
+      cur = [];
+    }
+  }
+  if (cur.length) chunks.push(cur);
+  // слишком короткие хвосты (1 слово) приклеиваем к предыдущему куску
+  for (let i = chunks.length - 1; i > 0; i--) {
+    if (chunks[i].length === 1 && chunks[i - 1].length < 4 && !/[.!?]$/.test(chunks[i - 1][chunks[i - 1].length - 1].w)) {
+      chunks[i - 1] = chunks[i - 1].concat(chunks[i]);
+      chunks.splice(i, 1);
+    }
+  }
+  const chunk = [...chunks].reverse().find((c) => c[0].start <= t) ?? chunks[0];
+  const active = [...chunk].reverse().find((w) => w.start <= t) ?? chunk[0];
+  return (
+    <div style={{ position: "absolute", left: 40, right: 40, top: y, display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "4px 26px" }}>
+      {chunk.map((w, i) => {
+        const pop = spring({ frame: Math.round((t - w.start) * fps), fps, config: { damping: 12, stiffness: 220 } });
+        const shown = t >= w.start - 0.02;
+        const color = w.hl ? RED : w === active ? YELLOW : "#fff";
+        return (
+          <span key={i} style={{
+            fontFamily: "Mont", fontWeight: 900, fontSize: 86, lineHeight: 1.08, textTransform: "uppercase",
+            color, WebkitTextStroke: "16px #000", paintOrder: "stroke fill",
+            textShadow: "0 8px 0 rgba(0,0,0,0.55)",
+            
+            transform: `scale(${shown ? 0.85 + 0.15 * pop : 0.92})`,
+            display: "inline-block",
+          }}>{w.w.replace(/ —$/, "")}</span>
+        );
+      })}
+    </div>
+  );
+};
+
+export const TimerPill: React.FC<{ value: number | null; t: number }> = ({ value, t }) => {
+  if (value === null) return null;
+  const s = Math.max(0, Math.ceil(value));
+  const urgent = s <= 10;
+  const txt = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  const k = urgent ? 1 + 0.06 * Math.max(0, Math.sin(t * 9)) : 1;
+  return (
+    <div style={{ position: "absolute", top: 120, left: 0, width: W, display: "flex", justifyContent: "center" }}>
+      <div style={{
+        transform: `scale(${k})`, display: "flex", alignItems: "center", gap: 18, padding: "14px 40px 14px 28px",
+        background: urgent ? RED : "#111", border: "6px solid #000", borderRadius: 60,
+        boxShadow: "0 10px 0 rgba(0,0,0,0.45)",
+      }}>
+        <svg width={56} height={66} viewBox="0 0 56 66">
+          <path d="M6 4 H50 M6 62 H50 M12 4 C12 26 44 30 44 33 C44 36 12 40 12 62 M44 4 C44 26 12 30 12 33 C12 36 44 40 44 62"
+            stroke="#fff" strokeWidth={6} fill="none" strokeLinecap="round" />
+          <path d="M20 54 L36 54 L28 44 Z" fill={YELLOW} />
+        </svg>
+        <span style={{ fontFamily: "Mont", fontWeight: 900, fontSize: 84, color: "#fff", letterSpacing: 2 }}>{txt}</span>
+      </div>
+    </div>
+  );
+};
+
+/** Прибор-шкала (вместо дозиметра — любой показатель серии). */
+export const Gauge: React.FC<{ value: number | null; label: string; t: number }> = ({ value, label, t }) => {
+  if (value === null || !label) return null;
+  const v = Math.min(1, Math.max(0, value + Math.sin(t * 23) * 0.015));
+  const ang = -90 + v * 180;
+  return (
+    <div style={{ position: "absolute", top: 110, left: 36, width: 250, height: 190, background: "#f1ead9", border: "6px solid #000", borderRadius: 26, boxShadow: "0 10px 0 rgba(0,0,0,0.45)" }}>
+      <svg width={238} height={130} viewBox="-120 -110 240 130" style={{ position: "absolute", left: 0, top: 6 }}>
+        {[["#3fb950", -180, -120], ["#f2c21b", -120, -60], ["#ff3b30", -60, 0]].map(([c, a, b]) => {
+          const r = 88;
+          const p = (deg: number) => [Math.cos((deg * Math.PI) / 180) * r, Math.sin((deg * Math.PI) / 180) * r];
+          const [x1, y1] = p(a as number);
+          const [x2, y2] = p(b as number);
+          return <path key={c as string} d={`M ${x1} ${y1} A ${r} ${r} 0 0 1 ${x2} ${y2}`} stroke={c as string} strokeWidth={22} fill="none" />;
+        })}
+        <g transform={`rotate(${ang})`}>
+          <line x1={0} y1={0} x2={0} y2={-84} stroke="#111" strokeWidth={8} strokeLinecap="round" />
+        </g>
+        <circle r={14} fill="#111" />
+      </svg>
+      <div style={{ position: "absolute", bottom: 12, width: "100%", textAlign: "center", fontFamily: "Mont", fontWeight: 900, fontSize: 34, color: "#111" }}>{label}</div>
+    </div>
+  );
+};
+
+export const SceneCounter: React.FC<{ n: number; total: number }> = ({ n, total }) => (
+  <div style={{ position: "absolute", right: 36, top: 140, background: RED, border: "5px solid #000", borderRadius: 18, padding: "4px 18px", fontFamily: "Mont", fontWeight: 900, fontSize: 40, color: "#fff" }}>
+    {n}/{total}
+  </div>
+);
+
+export const RuleCard: React.FC<{ n: number; text: string; lt: number; fps: number }> = ({ n, text, lt, fps }) => {
+  const s = spring({ frame: Math.round(lt * fps), fps, config: { damping: 11, stiffness: 160 } });
+  const stamp = interpolate(lt, [0.5, 0.65], [2.2, 1], clamp);
+  return (
+    <div style={{ position: "absolute", top: 330, left: 0, width: W, display: "flex", justifyContent: "center" }}>
+      <div style={{
+        position: "relative", transform: `translateY(${(1 - s) * -400}px) rotate(-3deg)`, background: "#F3E6C4", border: "6px solid #000",
+        padding: "22px 46px 28px", maxWidth: 820, textAlign: "center", boxShadow: "0 14px 0 rgba(0,0,0,0.45)",
+      }}>
+        <div style={{ fontFamily: "Mont", fontWeight: 800, fontSize: 34, letterSpacing: 4, color: "#6d5a3d" }}>ПРАВИЛО №{n}</div>
+        <div style={{ fontFamily: "Mont", fontWeight: 900, fontSize: 64, lineHeight: 1.05, color: "#1b1712" }}>{text}</div>
+        {lt > 0.5 && (
+          <div style={{
+            position: "absolute", right: -40, bottom: -36, transform: `rotate(-18deg) scale(${stamp})`, border: `7px solid ${RED}`, color: RED,
+            borderRadius: 999, padding: "8px 22px", fontFamily: "Mont", fontWeight: 900, fontSize: 36, background: "rgba(243,230,196,0.85)",
+          }}>ВАЖНО</div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const Handle: React.FC<{ text: string }> = ({ text }) =>
+  text ? (
+    <div style={{ position: "absolute", left: 36, bottom: 40, fontFamily: "Mont", fontWeight: 800, fontSize: 32, color: "rgba(255,255,255,0.75)", WebkitTextStroke: "6px rgba(0,0,0,0.6)", paintOrder: "stroke fill" }}>
+      {text}
+    </div>
+  ) : null;
+
+export type { Timings };

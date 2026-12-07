@@ -178,6 +178,14 @@ def proportional(toks: list[str], start: float, end: float) -> list[tuple[float,
     return spans
 
 
+def atempo(audio: np.ndarray, tempo: float) -> np.ndarray:
+    with tempfile.TemporaryDirectory() as td:
+        src, dst = Path(td) / "in.wav", Path(td) / "out.wav"
+        write_wav(src, audio)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-af", f"atempo={tempo}", str(dst)], check=True)
+        return read_wav(dst)
+
+
 def pause_after(ep: dict, i: int, l: dict) -> float:
     """Пауза после фразы: поле "pause" у строки, иначе по правилам ролика."""
     if "pause" in l:
@@ -458,6 +466,11 @@ def main(ep_dir: str) -> None:
                 words.append({"w": w, "start": a, "end": max(b, a + 0.05), "line": i, "hl": norm(w) in hl})
             lines.append({**{k: v for k, v in l.items() if k != "say"}, "start": start, "end": end})
         audio = insert_pauses(audio, ep, lines, words)
+        tempo = float(ep.get("tempo", 1.0))
+        if tempo != 1.0:  # ускорение без смены высоты голоса; бесплатно, без повторной озвучки
+            audio = atempo(audio, tempo)
+            for x in lines + words:
+                x["start"], x["end"] = x["start"] / tempo, x["end"] / tempo
         # хук звучит сразу: срезаем тишину в начале, оставляем LEAD_IN
         shift = max(0.0, lines[0]["start"] - LEAD_IN)
         audio = audio[int(shift * SR):]

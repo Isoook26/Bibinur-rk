@@ -33,7 +33,8 @@ npx remotion studio         # живой просмотр в браузере
 | `pose` | поза героя: `idle`, `scared`, `run`, `mouth` |
 | `focus` / `final` | финальный экран: подсветить А/Б, показать «пиши в комментах» |
 
-Поля эпизода: `title`, `handle` (твой ник), `voice` (RHVoice: `aleksandr-hq`, `artemiy`, `mikhail`…), `rate` (скорость, %).
+Поля эпизода: `title`, `handle` (ник; пусто — без вотермарка), `voice` (RHVoice: `aleksandr-hq`, `artemiy`, `mikhail`…), `rate` (скорость, %),
+`pause` (пауза между фразами, с), `tempo` (ускорение готовой озвучки без смены высоты, напр. `1.1` — бесплатно, без переозвучки).
 
 Новая тема со своими декорациями = новый файл `src/scenes/<тема>.tsx` (по образцу `pompeii.tsx`)
 и строчка в `src/scenes/index.ts`. Герой, массовка, пепел, дома, лодки — в `src/art/`.

@@ -207,5 +207,6 @@
     }
   ],
   "stability": 0.5,
-  "pause": 0.05
+  "pause": 0.05,
+  "tempo": 1.1
 }

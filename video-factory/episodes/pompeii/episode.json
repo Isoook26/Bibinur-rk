@@ -2,6 +2,7 @@
   "title": "ВЫЖИВИ В ПОМПЕЯХ",
   "handle": "@твой_ник",
   "tts": "elevenlabs",
+  "ttsMode": "perLine",
   "voiceId": "nPczCjzI2devNBz1zQrb",
   "model": "eleven_multilingual_v2",
   "speed": 1.05,

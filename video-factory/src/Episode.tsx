@@ -1,9 +1,9 @@
 import React from "react";
 import { AbsoluteFill, Audio, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import "./fonts";
-import { SCENES } from "./scenes";
+import { SCENE_SETS } from "./scenes";
 import { H, Timings, W } from "./types";
-import { Captions, Gauge, Handle, keyed, RuleCard, SceneCounter, TimerPill } from "./ui/Overlays";
+import { Captions, Gauge, Handle, keyed, Outro, RuleCard, SceneCounter, Thermo, TimerPill } from "./ui/Overlays";
 
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 
@@ -27,8 +27,11 @@ export const Episode: React.FC<{ timings: Timings }> = ({ timings }) => {
   lines.forEach((l, i) => { if (i === 0 || lines[i - 1].scene !== l.scene) sceneOrder.push(i); });
   const sceneNo = sceneOrder.indexOf(sceneStart) + 1;
 
+  const SCENES = SCENE_SETS[timings.sceneSet ?? timings.slug] ?? {};
   const Scene = SCENES[line.scene];
   if (!Scene) throw new Error(`Неизвестная сцена "${line.scene}". Есть: ${Object.keys(SCENES).join(", ")}`);
+  const lastEnd = lines[lines.length - 1].end;
+  const showOutro = !!timings.outro && t > lastEnd + 0.3;
 
   // камера: «удар» на смене сцены, медленный наезд, тряска на взрывах/треске
   const punch = interpolate(st, [0, 0.22], [1.07, 1], clamp);
@@ -39,7 +42,7 @@ export const Episode: React.FC<{ timings: Timings }> = ({ timings }) => {
   const sy = Math.cos(t * 53) * shakeAmp;
 
   const ruleNo = lines.slice(0, idx + 1).filter((l) => l.rule).length;
-  const captionY = line.scene === "choice" ? 1420 : line.scene === "mouth" ? 1560 : 1440;
+  const captionY = line.scene === "choice" ? 1420 : line.scene === "mouth" ? 1560 : line.scene === "bluelips" ? 1660 : 1440;
 
   return (
     <AbsoluteFill style={{ backgroundColor: "#000", overflow: "hidden" }}>
@@ -49,11 +52,15 @@ export const Episode: React.FC<{ timings: Timings }> = ({ timings }) => {
         </svg>
       </AbsoluteFill>
       <AbsoluteFill style={{ background: "radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,0.55) 100%)" }} />
-      <TimerPill value={keyed(lines, "timer", t)} t={t} />
-      <Gauge value={keyed(lines, "gauge", t)} label={timings.gaugeLabel} t={t} />
+      <TimerPill value={keyed(lines, "timer", t)} t={t} format={timings.timerFormat ?? "seconds"} />
+      {timings.gaugeType === "thermo"
+        ? <Thermo value={keyed(lines, "gauge", t)} label={timings.gaugeLabel} range={timings.gaugeRange ?? [36.6, 40.5]} t={t} />
+        : <Gauge value={keyed(lines, "gauge", t)} label={timings.gaugeLabel} t={t} />}
       <SceneCounter n={sceneNo} total={sceneOrder.length} />
       {line.rule && <RuleCard n={ruleNo} text={line.rule} lt={lt} fps={fps} />}
-      <Captions words={words} lineIdx={idx} t={t} fps={fps} y={captionY} />
+      {showOutro
+        ? <Outro text={timings.outro!} lt={t - lastEnd - 0.3} fps={fps} />
+        : <Captions words={words} lineIdx={idx} t={t} fps={fps} y={captionY} />}
       <Handle text={timings.handle} />
       <Audio src={staticFile(`${timings.slug}/voice.wav`)} />
       <Audio src={staticFile(`${timings.slug}/sfx.wav`)} volume={0.55} />

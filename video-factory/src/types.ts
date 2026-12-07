@@ -15,6 +15,7 @@ export type Line = {
   inset?: "glass";
   focus?: "A" | "B";
   final?: boolean;
+  poison?: boolean;
 };
 
 export type Word = { w: string; start: number; end: number; line: number; hl: boolean };
@@ -23,7 +24,12 @@ export type Timings = {
   slug: string;
   title: string;
   handle: string;
+  sceneSet: string;
   gaugeLabel: string;
+  gaugeType?: "dial" | "thermo";
+  gaugeRange?: [number, number] | null;
+  timerFormat?: "seconds" | "hours";
+  outro?: string;
   duration: number;
   lines: Line[];
   words: Word[];

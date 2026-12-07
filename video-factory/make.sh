@@ -27,7 +27,10 @@ npx tsc --noEmit
 
 mkdir -p out
 case "$mode" in
-  preview) npx remotion render src/index.ts "$slug" "out/$slug-preview.mp4" --frames=0-149 --log=error ;;
+  preview)
+    npx remotion render src/index.ts "$slug" "out/$slug-preview.raw.mp4" --frames=0-149 --log=error
+    ffmpeg -v error -y -i "out/$slug-preview.raw.mp4" -c:v copy -af "loudnorm=I=-14:TP=-1.5:LRA=11" -c:a aac -b:a 192k "out/$slug-preview.mp4"
+    rm "out/$slug-preview.raw.mp4" ;;
   stills)
     mkdir -p "out/$slug-stills"
     python3 - "$slug" <<'PY' | while read -r n fr; do npx remotion still src/index.ts "$slug" "out/$slug-stills/$n.jpg" --frame="$fr" --scale=0.5 --log=error; done

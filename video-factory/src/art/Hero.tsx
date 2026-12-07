@@ -8,10 +8,10 @@ const HOODIE_DARK = "#D9A60E";
 const JEANS = "#3F5FA8";
 const HAIR = "#6B3F1D";
 
-type Props = { x: number; y: number; scale?: number; pose?: Pose; t: number; flip?: boolean };
+type Props = { x: number; y: number; scale?: number; pose?: Pose; t: number; flip?: boolean; skin?: string; blueLips?: boolean };
 
 /** Главный герой: жёлтая худи, джинсы. Начало координат — между стоп. */
-export const Hero: React.FC<Props> = ({ x, y, scale = 1, pose = "idle", t, flip }) => {
+export const Hero: React.FC<Props> = ({ x, y, scale = 1, pose = "idle", t, flip, skin = SKIN, blueLips }) => {
   const run = pose === "run";
   const swing = run ? Math.sin(t * 14) : 0;
   const bob = run ? Math.abs(Math.sin(t * 14)) * -14 : Math.sin(t * 3) * 3;
@@ -40,7 +40,7 @@ export const Hero: React.FC<Props> = ({ x, y, scale = 1, pose = "idle", t, flip 
         stroke={INK} strokeWidth={50} fill="none" strokeLinecap="round" />
       <path d={`M ${sx} -350 Q ${(sx + hx) / 2 + (sx < 0 ? -25 : 25)} ${(-350 + hy) / 2} ${hx} ${hy}`}
         stroke={HOODIE} strokeWidth={38} fill="none" strokeLinecap="round" />
-      <circle cx={hx} cy={hy} r={22} fill={SKIN} stroke={INK} strokeWidth={6} />
+      <circle cx={hx} cy={hy} r={22} fill={skin} stroke={INK} strokeWidth={6} />
     </g>
   );
 
@@ -65,9 +65,9 @@ export const Hero: React.FC<Props> = ({ x, y, scale = 1, pose = "idle", t, flip 
       {arm(88, r[0], r[1], "r")}
       {/* голова */}
       <g transform="translate(0 -500)">
-        <circle cx={0} cy={0} r={98} fill={SKIN} stroke={INK} strokeWidth={7} />
-        <circle cx={-96} cy={10} r={18} fill={SKIN} stroke={INK} strokeWidth={6} />
-        <circle cx={96} cy={10} r={18} fill={SKIN} stroke={INK} strokeWidth={6} />
+        <circle cx={0} cy={0} r={98} fill={skin} stroke={INK} strokeWidth={7} />
+        <circle cx={-96} cy={10} r={18} fill={skin} stroke={INK} strokeWidth={6} />
+        <circle cx={96} cy={10} r={18} fill={skin} stroke={INK} strokeWidth={6} />
         <path d="M -98 -10 Q -110 -95 -40 -105 L -30 -128 L -5 -102 L 15 -130 L 35 -100 L 70 -115 L 70 -85 Q 110 -60 98 -10 Q 60 -60 0 -62 Q -60 -60 -98 -10 Z"
           fill={HAIR} stroke={INK} strokeWidth={6} strokeLinejoin="round" />
         {/* глаза */}
@@ -87,7 +87,7 @@ export const Hero: React.FC<Props> = ({ x, y, scale = 1, pose = "idle", t, flip 
         ))}
         {/* рот */}
         {pose === "mouth" ? null : scared ? (
-          <ellipse cx={0} cy={58} rx={18} ry={24} fill="#7a1f1f" stroke={INK} strokeWidth={5} />
+          <ellipse cx={0} cy={58} rx={18} ry={24} fill={blueLips ? "#4b3f8f" : "#7a1f1f"} stroke={blueLips ? "#2d2463" : INK} strokeWidth={blueLips ? 9 : 5} />
         ) : (
           <path d="M -20 52 Q 0 66 20 52" stroke={INK} strokeWidth={6} fill="none" strokeLinecap="round" />
         )}
@@ -107,7 +107,7 @@ export const Hero: React.FC<Props> = ({ x, y, scale = 1, pose = "idle", t, flip 
         <g>
           <path d="M -88 -350 Q -110 -300 -60 -430" stroke={INK} strokeWidth={50} fill="none" strokeLinecap="round" />
           <path d="M -88 -350 Q -110 -300 -60 -430" stroke={HOODIE} strokeWidth={38} fill="none" strokeLinecap="round" />
-          <circle cx={-50} cy={-440} r={22} fill={SKIN} stroke={INK} strokeWidth={6} />
+          <circle cx={-50} cy={-440} r={22} fill={skin} stroke={INK} strokeWidth={6} />
         </g>
       )}
     </g>

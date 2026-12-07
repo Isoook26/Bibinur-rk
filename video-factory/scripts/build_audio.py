@@ -30,7 +30,15 @@ GAP = 0.22          # пауза между фразами
 RULE_GAP = 0.45     # пауза после «правила» и вопросов
 TAIL = 2.0          # хвост после последней фразы: финальный экран выбора
 VOWELS = set("аеёиоуыэюяaeiouy")
-KNOWN_SCENES = {"eruption", "street", "ashfall", "roof", "mouth", "crowd", "sea", "run", "choice"}
+
+
+def known_scenes(root: Path, scene_set: str) -> set[str]:
+    """Ключи карты сцен из src/scenes/<set>.tsx (export const X_SCENES ... = { key: Comp, ... })."""
+    f = root / "src" / "scenes" / f"{scene_set}.tsx"
+    if not f.exists():
+        sys.exit(f"Нет файла сцен {f}")
+    block = re.search(r"_SCENES[^=]*=\s*\{(.*?)\};", f.read_text(), re.S)
+    return set(re.findall(r"^\s*(\w+)\s*:", block.group(1), re.M)) if block else set()
 
 
 def read_wav(path: Path) -> np.ndarray:
@@ -101,6 +109,53 @@ def synth_eleven(text: str, ep: dict, tmp: Path, i: int, cache: Path) -> tuple[n
     al = res.get("alignment") or res["normalized_alignment"]
     chars = list(zip(al["characters"], al["character_start_times_seconds"], al["character_end_times_seconds"]))
     return to_wav(mp3, tmp / f"l{i}.wav", VOICE_FX.replace("equalizer=f=180:t=q:w=1:g=3,", "")), chars
+
+
+def eleven_whole(spoken: list[str], ep: dict, tmp: Path, cache: Path) -> tuple[np.ndarray, Alignment, str]:
+    """Весь сценарий одним запросом: ровная интонация и громкость, без склеек."""
+    full = "\n".join(spoken)
+    voice_id = ep.get("voiceId", "nPczCjzI2devNBz1zQrb")
+    body = {"text": full, "model_id": ep.get("model", "eleven_multilingual_v2"),
+            "voice_settings": {"stability": ep.get("stability", 0.4), "similarity_boost": 0.8,
+                               "style": ep.get("style", 0.3), "use_speaker_boost": True, "speed": ep.get("speed", 1.0)}}
+    key = hashlib.sha1(json.dumps([voice_id, body], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+    cached = cache / f"{key}.json"
+    if cached.exists():
+        res = json.loads(cached.read_text())
+    else:
+        res = eleven_request(voice_id, body)
+        cache.mkdir(parents=True, exist_ok=True)
+        cached.write_text(json.dumps(res))
+    mp3 = tmp / "full.mp3"
+    mp3.write_bytes(base64.b64decode(res["audio_base64"]))
+    al = res.get("alignment") or res["normalized_alignment"]
+    chars = list(zip(al["characters"], al["character_start_times_seconds"], al["character_end_times_seconds"]))
+    if "".join(c for c, _, _ in chars) != full:
+        sys.exit("ElevenLabs вернул тайминги не для того текста — проверь episode.json")
+    return to_wav(mp3, tmp / "full.wav", "highpass=f=70,aresample=48000"), chars, full
+
+
+def span_words(full: str, chars: Alignment, lo: int, hi: int, toks: list[str]) -> list[tuple[float, float]] | None:
+    """Время слов toks, идущих по порядку в full[lo:hi]."""
+    out, pos = [], lo
+    for tok in toks:
+        core = tok.replace(" —", "")
+        k = full.find(core, pos, hi)
+        if k < 0:
+            return None
+        out.append((chars[k][1], chars[k + len(core) - 1][2]))
+        pos = k + len(core)
+    return out
+
+
+def proportional(toks: list[str], start: float, end: float) -> list[tuple[float, float]]:
+    ws = [word_weight(w) for w in toks]
+    spans, acc = [], start
+    for wt in ws:
+        d = (end - start) * wt / sum(ws)
+        spans.append((acc, acc + d))
+        acc += d
+    return spans
 
 
 def eleven_request(voice_id: str, body: dict) -> dict:
@@ -224,15 +279,39 @@ def waves(dur):
     return bp(rng.standard_normal(n), 200, 2500) * swell * 0.5
 
 
-def build_sfx(lines: list[dict], total: float) -> np.ndarray:
+def cough():
+    out = np.zeros(int(0.7 * SR))
+    for k, at in enumerate((0.0, 0.26)):
+        m = int(0.2 * SR)
+        burst = bp(rng.standard_normal(m), 250, 2200) * env(m, 0.004, 0.06) * 3
+        add(out, at, burst + thump(0.2, 110, 0.05) * 0.4, 1.0 - 0.3 * k)
+    return out
+
+
+def tick():
+    m = int(0.03 * SR)
+    return bp(rng.standard_normal(m), 2500, 6000) * env(m, 0.0005, 0.006) * 2
+
+
+def whistle(dur=1.6):
+    n = int(dur * SR)
+    tt = np.arange(n) / SR
+    tone = sum(np.sin(2 * np.pi * f * tt) * a for f, a in ((440, 1), (554, 0.7), (660, 0.5)))
+    breath = bp(rng.standard_normal(n), 400, 3000) * 0.3
+    return (tone * 0.4 + breath) * np.minimum(1, tt / 0.15) * np.clip((dur - tt) / 0.4, 0, 1) * 0.5
+
+
+def build_sfx(lines: list[dict], total: float, ambience: str = "volcano") -> np.ndarray:
     n = int(total * SR)
     buf = np.zeros(n)
     t = np.arange(n) / SR
-    # фон: низкий гул вулкана, нарастает к финалу
     rumble = lp(np.cumsum(rng.standard_normal(n)) * 0.002, 90)
     rumble /= np.max(np.abs(rumble)) + 1e-9
     grow = 0.35 + 0.65 * (t / total)
-    buf += rumble * 0.22 * grow + np.sin(2 * np.pi * 41 * t) * 0.035 * grow
+    if ambience == "volcano":  # низкий гул вулкана, нарастает к финалу
+        buf += rumble * 0.22 * grow
+    else:  # тихий «комнатный» фон: тревожно, но не гудит
+        buf += rumble * 0.08 * grow + bp(rng.standard_normal(n), 150, 900) * 0.006
     # шелест падающего пепла с 4-й сцены
     ash_from = next((l["start"] for l in lines if l["scene"] in ("ashfall",)), total)
     hiss = bp(rng.standard_normal(n), 2500, 8000) * 0.025
@@ -242,6 +321,22 @@ def build_sfx(lines: list[dict], total: float) -> np.ndarray:
         kind = l.get("sfx")
         if kind == "boom":
             add(buf, 0.0 if s < 0.3 else s, boom(), 0.9)
+        elif kind == "cough":
+            add(buf, max(0.0, s - 0.05), cough(), 0.6)
+            add(buf, e + 0.05, cough(), 0.35)
+        elif kind == "tick":
+            x = s
+            while x < total - 0.5:
+                add(buf, x, tick(), 0.18)
+                x += 1.0
+        elif kind == "drums":
+            x = s
+            while x < e + 0.4:
+                add(buf, x, thump(0.25, 70, 0.08), 0.5)
+                add(buf, x + 0.25, thump(0.12, 120, 0.03), 0.3)
+                x += 0.5
+        elif kind == "whistle":
+            add(buf, e - 0.4, whistle(), 0.5)
         elif kind == "crack":
             add(buf, s + 0.3, crack(), 0.7)
         elif kind == "steps":
@@ -271,9 +366,41 @@ def main(ep_dir: str) -> None:
     out = root / "public" / slug
     out.mkdir(parents=True, exist_ok=True)
 
+    scene_set = ep.get("sceneSet", slug)
+    known = known_scenes(root, scene_set)
     for i, l in enumerate(ep["lines"]):
-        if l["scene"] not in KNOWN_SCENES:
-            sys.exit(f"Строка {i + 1}: неизвестная сцена '{l['scene']}'. Доступны: {sorted(KNOWN_SCENES)}")
+        if l["scene"] not in known:
+            sys.exit(f"Строка {i + 1}: неизвестная сцена '{l['scene']}'. В {scene_set}.tsx есть: {sorted(known)}")
+
+    if ep.get("tts") == "elevenlabs" and ep.get("ttsMode") != "perLine":
+        with tempfile.TemporaryDirectory() as td:
+            spoken = [l.get("say", l["text"]) for l in ep["lines"]]
+            audio, chars, full = eleven_whole(spoken, ep, Path(td), ep_path / "tts_cache")
+        lines, words, pos = [], [], 0
+        for i, (l, sp) in enumerate(zip(ep["lines"], spoken)):
+            lo, hi = pos, pos + len(sp)
+            pos = hi + 1
+            nz = [k for k in range(lo, hi) if not full[k].isspace()]
+            start, end = chars[nz[0]][1], chars[nz[-1]][2]
+            toks = split_words(l["text"])
+            spans = span_words(full, chars, lo, hi, split_words(sp))
+            if not spans or len(spans) != len(toks):
+                spans = proportional(toks, start, end)
+            hl = {norm(h) for h in l.get("hl", [])}
+            for w, (a, b) in zip(toks, spans):
+                words.append({"w": w, "start": a, "end": max(b, a + 0.05), "line": i, "hl": norm(w) in hl})
+            lines.append({**{k: v for k, v in l.items() if k != "say"}, "start": start, "end": end})
+        # хук звучит сразу: срезаем тишину в начале, оставляем LEAD_IN
+        shift = max(0.0, lines[0]["start"] - LEAD_IN)
+        audio = audio[int(shift * SR):]
+        for x in lines + words:
+            x["start"] = round(x["start"] - shift, 3)
+            x["end"] = round(x["end"] - shift, 3)
+        tail = TAIL + (2.5 if ep.get("outro") else 0)
+        total = max(len(audio) / SR, lines[-1]["end"]) + tail
+        voice = np.concatenate([audio, np.zeros(int(total * SR) - len(audio), dtype=np.float32)])
+        finish(ep, slug, out, voice, lines, words, total, scene_set)
+        return
 
     voice = np.zeros(int(LEAD_IN * SR), dtype=np.float32)
     lines, words = [], []
@@ -312,11 +439,16 @@ def main(ep_dir: str) -> None:
             lines.append({**{k: v for k, v in l.items() if k != "say"},
                           "start": round(start, 3), "end": round(end, 3)})
 
-    total = len(voice) / SR + TAIL
-    voice = np.concatenate([voice, np.zeros(int(TAIL * SR), dtype=np.float32)])
+    tail = TAIL + (2.5 if ep.get("outro") else 0)
+    total = len(voice) / SR + tail
+    voice = np.concatenate([voice, np.zeros(int(tail * SR), dtype=np.float32)])
+    finish(ep, slug, out, voice, lines, words, total, scene_set)
+
+
+def finish(ep, slug, out, voice, lines, words, total, scene_set) -> None:
     voice = voice / (np.max(np.abs(voice)) + 1e-9) * 0.9
     write_wav(out / "voice.wav", voice)
-    sfx = build_sfx(lines, total)
+    sfx = build_sfx(lines, total, ep.get("ambience", "volcano" if slug == "pompeii" else "room"))
     sfx = sfx / (np.max(np.abs(sfx)) + 1e-9) * 0.8
     write_wav(out / "sfx.wav", sfx)
 
@@ -324,7 +456,12 @@ def main(ep_dir: str) -> None:
         "slug": slug,
         "title": ep.get("title", ""),
         "handle": ep.get("handle", ""),
+        "sceneSet": scene_set,
         "gaugeLabel": ep.get("gaugeLabel", ""),
+        "gaugeType": ep.get("gaugeType", "dial"),
+        "gaugeRange": ep.get("gaugeRange"),
+        "timerFormat": ep.get("timerFormat", "seconds"),
+        "outro": ep.get("outro", ""),
         "duration": round(total, 3),
         "lines": lines,
         "words": words,

@@ -1,8 +1,10 @@
 import React from "react";
 import { SceneProps } from "../types";
+import { FLU_SCENES } from "./spanishflu";
 import { POMPEII_SCENES } from "./pompeii";
 
-/** Все сцены, доступные в episode.json. Новая тема = новый файл сцен + добавить сюда. */
-export const SCENES: Record<string, React.FC<SceneProps>> = {
-  ...POMPEII_SCENES,
+/** Наборы сцен по эпизодам. Новая тема = новый файл src/scenes/<slug>.tsx + строка здесь. */
+export const SCENE_SETS: Record<string, Record<string, React.FC<SceneProps>>> = {
+  pompeii: POMPEII_SCENES,
+  spanishflu: FLU_SCENES,
 };

@@ -60,11 +60,20 @@ export const Captions: React.FC<{ words: Word[]; lineIdx: number; t: number; fps
   );
 };
 
-export const TimerPill: React.FC<{ value: number | null; t: number }> = ({ value, t }) => {
+export const TimerPill: React.FC<{ value: number | null; t: number; format: "seconds" | "hours" }> = ({ value, t, format }) => {
   if (value === null) return null;
-  const s = Math.max(0, Math.ceil(value));
-  const urgent = s <= 10;
-  const txt = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  let urgent: boolean;
+  let txt: string;
+  if (format === "hours") {
+    // value — часы; показываем ЧЧ:ММ, минуты «бегут»
+    const m = Math.max(0, Math.floor(value * 60));
+    urgent = value <= 12;
+    txt = `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
+  } else {
+    const s = Math.max(0, Math.ceil(value));
+    urgent = s <= 10;
+    txt = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  }
   const k = urgent ? 1 + 0.06 * Math.max(0, Math.sin(t * 9)) : 1;
   return (
     <div style={{ position: "absolute", top: 120, left: 0, width: W, display: "flex", justifyContent: "center" }}>
@@ -105,6 +114,44 @@ export const Gauge: React.FC<{ value: number | null; label: string; t: number }>
         <circle r={14} fill="#111" />
       </svg>
       <div style={{ position: "absolute", bottom: 12, width: "100%", textAlign: "center", fontFamily: "Mont", fontWeight: 900, fontSize: 34, color: "#111" }}>{label}</div>
+    </div>
+  );
+};
+
+/** Термометр: value 0..1 -> range[0]..range[1] градусов. */
+export const Thermo: React.FC<{ value: number | null; label: string; range: [number, number]; t: number }> = ({ value, label, range, t }) => {
+  if (value === null) return null;
+  const v = Math.min(1, Math.max(0, value));
+  const deg = range[0] + (range[1] - range[0]) * v;
+  const hot = deg >= 39;
+  const fill = 20 + v * 150;
+  return (
+    <div style={{ position: "absolute", top: 110, left: 36, width: 250, height: 190, background: "#f1ead9", border: "6px solid #000", borderRadius: 26, boxShadow: "0 10px 0 rgba(0,0,0,0.45)" }}>
+      <svg width={70} height={178} viewBox="0 0 70 178" style={{ position: "absolute", left: 10, top: 4 }}>
+        <rect x={22} y={6} width={26} height={140} rx={13} fill="#fff" stroke="#111" strokeWidth={5} />
+        <rect x={29} y={146 - fill * 0.8} width={12} height={fill * 0.8} fill={hot ? "#ff3b30" : "#ff8a3d"} />
+        <circle cx={35} cy={150} r={22} fill={hot ? "#ff3b30" : "#ff8a3d"} stroke="#111" strokeWidth={5} />
+      </svg>
+      <div style={{ position: "absolute", left: 84, top: 26, fontFamily: "Mont", fontWeight: 900, fontSize: 52, color: hot ? RED : "#111",
+        transform: `scale(${hot ? 1 + 0.04 * Math.max(0, Math.sin(t * 8)) : 1})`, transformOrigin: "left center" }}>
+        {deg.toFixed(1).replace(".", ",")}°
+      </div>
+      <div style={{ position: "absolute", left: 84, bottom: 26, fontFamily: "Mont", fontWeight: 900, fontSize: 36, color: "#111" }}>{label}</div>
+    </div>
+  );
+};
+
+/** Финальная плашка после голоса: ответ на «крючок» из начала. */
+export const Outro: React.FC<{ text: string; lt: number; fps: number }> = ({ text, lt, fps }) => {
+  const s = spring({ frame: Math.round(lt * fps), fps, config: { damping: 12, stiffness: 160 } });
+  const [head, ...rest] = text.split("?");
+  return (
+    <div style={{ position: "absolute", left: 60, right: 60, top: 1390, display: "flex", justifyContent: "center" }}>
+      <div style={{ transform: `scale(${0.7 + 0.3 * s}) rotate(-2deg)`, background: "#FFD21F", border: "7px solid #000", borderRadius: 24,
+        padding: "22px 34px", textAlign: "center", boxShadow: "0 12px 0 rgba(0,0,0,0.5)" }}>
+        <div style={{ fontFamily: "Mont", fontWeight: 900, fontSize: 46, color: "#111" }}>{head}{rest.length ? "?" : ""}</div>
+        {rest.length > 0 && <div style={{ fontFamily: "Mont", fontWeight: 800, fontSize: 40, lineHeight: 1.15, color: "#111", marginTop: 8 }}>{rest.join("?").trim()}</div>}
+      </div>
     </div>
   );
 };

@@ -114,7 +114,7 @@ export const Figure: React.FC<FigProps> = ({ x, y, s = 1, dir = 1, pose = "stand
       <circle r={62} fill="url(#fg-head)" stroke={EDGE} strokeWidth={4} />
       {/* волосы */}
       {woman ? (
-        <path d={`M -66 -2 Q -66 -74 0 -74 Q 66 -74 66 -2 Q ${dir * 46} -48 ${dir * -6} -46 Q ${dir * -40} -40 ${dir * -66} 6 Z`} fill={HAIR} />
+        <path d="M -66 -24 Q -66 -76 0 -76 Q 66 -76 66 -24 Q 34 -52 0 -50 Q -34 -52 -66 -24 Z" fill={HAIR} />
       ) : (
         <path d={`M -60 -16 Q -58 -66 0 -66 Q 58 -66 60 -16 Q 20 -46 -60 -16 Z`} fill={HAIR} />
       )}

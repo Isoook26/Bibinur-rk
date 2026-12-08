@@ -198,7 +198,7 @@ def pause_after(ep: dict, i: int, l: dict) -> float:
     return base
 
 
-def insert_pauses(audio: np.ndarray, ep: dict, lines: list[dict], words: list[dict]) -> np.ndarray:
+def insert_pauses(audio: np.ndarray, ep: dict, lines: list[dict], words: list[dict], retakes: dict | None = None) -> np.ndarray:
     """Собирает дубль заново: режет его на фразы в самой тихой точке между ними,
     выкидывает фразы с "cut": true и вставляет паузы между оставшимися.
     lines/words правятся на месте (вырезанные удаляются, время сдвигается)."""
@@ -215,10 +215,21 @@ def insert_pauses(audio: np.ndarray, ep: dict, lines: list[dict], words: list[di
     bounds.append(len(audio))
 
     keep = [i for i in range(n) if not lines[i].get("cut")]
-    pieces, offset = [], {}
+    retakes = retakes or {}
+    pieces, offset, redone = [], {}, {}
     pos = 0
     for j, i in enumerate(keep):
         seg = audio[bounds[i]:bounds[i + 1]].copy()
+        if i in retakes:  # фраза переозвучена отдельно: та же тишина по краям, громкость как у оригинала
+            ra, spans = retakes[i]
+            lead = max(0.0, lines[i]["start"] - bounds[i] / SR)
+            tail = max(0.0, bounds[i + 1] / SR - lines[i]["end"])
+            orig = audio[int(lines[i]["start"] * SR):int(lines[i]["end"] * SR)]
+            rms = lambda x: float(np.sqrt(np.mean(x ** 2))) + 1e-9
+            ra = ra * (rms(orig) / rms(ra))
+            seg = np.concatenate([np.zeros(int(lead * SR), np.float32), ra, np.zeros(int(tail * SR), np.float32)])
+            t0 = pos / SR + lead
+            redone[i] = (t0, t0 + len(ra) / SR, [(a + t0, b + t0) for a, b in spans])
         if len(seg) > 2 * fade:
             seg[:fade] *= np.linspace(0, 1, fade)
             seg[-fade:] *= np.linspace(1, 0, fade)
@@ -231,6 +242,11 @@ def insert_pauses(audio: np.ndarray, ep: dict, lines: list[dict], words: list[di
             pos += len(gap)
 
     new_index = {i: k for k, i in enumerate(keep)}
+    for i, (a, b, spans) in redone.items():
+        ws = [w for w in words if w["line"] == i]
+        for w, (ws_a, ws_b) in zip(ws, spans):
+            w["start"], w["end"] = ws_a - offset[i], max(ws_b, ws_a + 0.05) - offset[i]
+        lines[i]["start"], lines[i]["end"] = a - offset[i], b - offset[i]
     kept_words = []
     for w in words:
         if w["line"] in offset:
@@ -514,8 +530,21 @@ def main(ep_dir: str) -> None:
             hl = {norm(h) for h in l.get("hl", [])}
             for w, (a, b) in zip(toks, spans):
                 words.append({"w": w, "start": a, "end": max(b, a + 0.05), "line": i, "hl": norm(w) in hl})
-            lines.append({**{k: v for k, v in l.items() if k != "say"}, "start": start, "end": end})
-        audio = insert_pauses(audio, ep, lines, words)
+            lines.append({**{k: v for k, v in l.items() if k not in ("say", "retake")}, "start": start, "end": end})
+        retakes = {}
+        for i, l in enumerate(ep["lines"]):
+            if l.get("retake"):  # точечная правка одной фразы без переозвучки всего ролика
+                with tempfile.TemporaryDirectory() as td:
+                    ra, rchars, rfull = eleven_whole([l["retake"]], ep, Path(td), ep_path / "tts_cache")
+                rmask = tag_mask(rfull)
+                nz = [k for k in range(len(rfull)) if not rfull[k].isspace() and not rmask[k] and rfull[k] != "\u0301"]
+                a0, b0 = max(0.0, rchars[nz[0]][1] - 0.03), rchars[nz[-1]][2] + 0.08
+                toks = split_words(l["text"])
+                sp = span_words(rfull, rchars, 0, len(rfull), split_words(untag(l["retake"])))
+                if not sp or len(sp) != len(toks):
+                    sp = proportional(toks, rchars[nz[0]][1], rchars[nz[-1]][2])
+                retakes[i] = (ra[int(a0 * SR):int(b0 * SR)], [(x - a0, y - a0) for x, y in sp])
+        audio = insert_pauses(audio, ep, lines, words, retakes)
         tempo = float(ep.get("tempo", 1.0))
         if tempo != 1.0:  # ускорение без смены высоты голоса; бесплатно, без повторной озвучки
             audio = atempo(audio, tempo)

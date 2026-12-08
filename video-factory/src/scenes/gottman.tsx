@@ -96,8 +96,8 @@ const Defs: React.FC = () => (
 const pop = (lt: number, at = 0, dur = 0.35) => interpolate(lt, [at, at + dur], [0, 1], { ...clamp, easing: Easing.out(Easing.back(1.6)) });
 
 const Stopwatch: React.FC<{ lt: number }> = ({ lt }) => {
-  const k = pop(lt, 0.1);
   const p = interpolate(lt, [0.3, 3.2], [0, 1], { ...clamp, easing: ease });
+  const k = pop(lt, 0.1) * interpolate(lt, [3.2, 3.4, 3.7], [1, 1.12, 1], clamp); // «щелчок» на 15:00
   const sec = Math.round(p * 900);
   const r = 92;
   const a = p * Math.PI * 2;

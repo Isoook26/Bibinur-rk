@@ -55,7 +55,7 @@ export const Episode: React.FC<{ timings: Timings }> = ({ timings }) => {
         </svg>
         <AbsoluteFill style={{ background: "radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 45%, rgba(0,0,0,0.7) 100%)" }} />
         <TitleHeader kicker={timings.kicker ?? ""} title={timings.title} t={t} until={lines[Math.min(1, lines.length - 1)].end} fps={fps} />
-        <NoirCaptions words={words} lineIdx={idx} t={t} fps={fps} y={1560} />
+        <NoirCaptions words={words} lineIdx={idx} t={t} fps={fps} y={1560} who={line.who} />
         <Audio src={staticFile(`${timings.slug}/voice.wav`)} />
         <Audio src={staticFile(`${timings.slug}/sfx.wav`)} volume={sfxVolume} />
       </AbsoluteFill>

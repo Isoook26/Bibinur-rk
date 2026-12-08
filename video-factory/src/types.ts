@@ -20,6 +20,8 @@ export type Line = {
   beat?: string;
   tag?: string;
   bubble?: string;
+  who?: string; // диалог: кто говорит
+  tagAt?: number; // секунды от начала фразы до появления плашки
 };
 
 export type Word = { w: string; start: number; end: number; line: number; hl: boolean };

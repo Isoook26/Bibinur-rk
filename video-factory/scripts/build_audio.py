@@ -448,6 +448,12 @@ def build_sfx(lines: list[dict], total: float, ambience: str = "volcano") -> np.
     grow = 0.35 + 0.65 * (t / total)
     if ambience == "music":
         buf += music_bed(total)
+    elif ambience == "cinema":  # фойе: далёкий гул голосов и вентиляции
+        buf += bp(rng.standard_normal(n), 200, 1200) * 0.012 + rumble * 0.05
+        film_from = next((l["start"] for l in lines if l.get("sfx") == "film"), None)
+        if film_from is not None:  # фильм за дверью: глухая музыка и басы, нарастают
+            film = lp(music_bed(total), 500) * 1.6 + rumble * 0.12
+            buf += film * np.clip((t - film_from) / 1.5, 0, 1)
     elif ambience == "volcano":  # низкий гул вулкана, нарастает к финалу
         buf += rumble * 0.22 * grow
     else:  # тихий «комнатный» фон: тревожно, но не гудит
@@ -484,6 +490,12 @@ def build_sfx(lines: list[dict], total: float, ambience: str = "volcano") -> np.
             while x < e + 0.3:
                 add(buf, x, step(), 0.35)
                 x += 0.28
+        elif kind == "rewind":  # перемотка плёнки: свист, уходящий вверх
+            d = 1.4
+            tt = np.arange(int(d * SR)) / SR
+            f = 300 + 2600 * (tt / d) ** 2
+            sig = np.sin(2 * np.pi * np.cumsum(f) / SR) * 0.25 + bp(rng.standard_normal(len(tt)), 2000, 6000) * 0.3
+            add(buf, s + 0.1, sig * np.sin(np.pi * tt / d), 0.35)
         elif kind == "waves":
             add(buf, s, waves(e - s + 0.5), 0.6)
         elif kind == "heart":
@@ -495,6 +507,60 @@ def build_sfx(lines: list[dict], total: float, ambience: str = "volcano") -> np.
     # финальный хвост: последний удар сердца и тишина
     fade = np.clip((total - t) / 0.8, 0, 1)
     return buf * fade
+
+def dialogue(ep: dict, ep_path: Path, slug: str, out: Path, scene_set: str) -> None:
+    """Диалог: каждая реплика — своим голосом (ep.voices[who]), отдельным запросом с кэшем.
+    Громкость реплик выравнивается, между ними — паузы (pause у строки или ep.pause)."""
+    voices = ep["voices"]
+    target = 0.08  # RMS реплики
+    pieces, lines, words = [np.zeros(int(LEAD_IN * SR), np.float32)], [], []
+    pos = LEAD_IN
+    for i, l in enumerate(ep["lines"]):
+        say = l.get("say", l["text"])
+        with tempfile.TemporaryDirectory() as td:
+            a, chars, full = eleven_whole([say], {**ep, "voiceId": voices[l["who"]]}, Path(td), ep_path / "tts_cache")
+        mask = tag_mask(full)
+        nz = [k for k in range(len(full)) if not full[k].isspace() and not mask[k]]
+        a0 = max(0.0, chars[nz[0]][1] - 0.04)
+        a1 = min(len(a) / SR, chars[nz[-1]][2] + 0.12)
+        seg = a[int(a0 * SR):int(a1 * SR)].copy()
+        rms = float(np.sqrt(np.mean(seg ** 2))) + 1e-9
+        seg *= target / rms
+        f = int(0.01 * SR)
+        seg[:f] *= np.linspace(0, 1, f)
+        seg[-f:] *= np.linspace(1, 0, f)
+        toks = split_words(l["text"])
+        spans = span_words(full, chars, 0, len(full), split_words(untag(say)))
+        if not spans or len(spans) != len(toks):
+            spans = proportional(toks, chars[nz[0]][1], chars[nz[-1]][2])
+        hl = {norm(h) for h in l.get("hl", [])}
+        for w, (x, y) in zip(toks, spans):
+            words.append({"w": w, "start": round(pos + x - a0, 3), "end": round(pos + max(y, x + 0.05) - a0, 3), "line": i, "hl": norm(w) in hl})
+        line = {k: v for k, v in l.items() if k not in ("say",)}
+        line["start"] = round(pos + chars[nz[0]][1] - a0, 3)
+        line["end"] = round(pos + chars[nz[-1]][2] - a0, 3)
+        if l.get("tagWord"):  # момент появления плашки — по слову
+            w = next((w for w in words if w["line"] == i and w["w"] == l["tagWord"]), None)
+            line["tagAt"] = round(w["start"] - line["start"], 3) if w else 0.0
+        lines.append(line)
+        pieces.append(seg)
+        pos += len(seg) / SR
+        if i < len(ep["lines"]) - 1:
+            gap = float(l.get("pause", ep.get("pause", 0.25)))
+            pieces.append(np.zeros(int(gap * SR), np.float32))
+            pos += gap
+    audio = np.concatenate(pieces)
+    tempo = float(ep.get("tempo", 1.0))
+    if tempo != 1.0:  # ускорение без смены высоты голоса
+        audio = atempo(audio, tempo)
+        for x in lines + words:
+            x["start"], x["end"] = round(x["start"] / tempo, 3), round(x["end"] / tempo, 3)
+        for x in lines:
+            if "tagAt" in x:
+                x["tagAt"] = round(x["tagAt"] / tempo, 3)
+    total = len(audio) / SR + TAIL + (2.5 if ep.get("outro") else 0)
+    voice = np.concatenate([audio, np.zeros(int(total * SR) - len(audio), np.float32)])
+    finish(ep, slug, out, voice, lines, words, total, scene_set)
 
 
 # --------------------------------------------------------------- main ----
@@ -511,6 +577,10 @@ def main(ep_dir: str) -> None:
     for i, l in enumerate(ep["lines"]):
         if l["scene"] not in known:
             sys.exit(f"Строка {i + 1}: неизвестная сцена '{l['scene']}'. В {scene_set}.tsx есть: {sorted(known)}")
+
+    if ep.get("tts") == "elevenlabs" and ep.get("ttsMode") == "dialogue":
+        dialogue(ep, ep_path, slug, out, scene_set)
+        return
 
     if ep.get("tts") == "elevenlabs" and ep.get("ttsMode") != "perLine":
         with tempfile.TemporaryDirectory() as td:

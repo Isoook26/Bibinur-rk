@@ -197,7 +197,11 @@ export type { Timings };
 const NOIR_RED = "#ff4757";
 
 /** Субтитры noir: 1–2 слова, строчные, спокойный белый; ключевые слова — красные. */
-export const NoirCaptions: React.FC<{ words: Word[]; lineIdx: number; t: number; fps: number; y: number }> = ({ words, lineIdx, t, fps, y }) => {
+const SPEAKERS: Record<string, [string, string]> = {
+  she: ["ОНА", "#ff9db0"], he: ["САША", "#9cc2ff"], friend: ["ПОДРУГА", "#7fe0c8"], narrator: ["ЗА КАДРОМ", "#b9bcc8"],
+};
+
+export const NoirCaptions: React.FC<{ words: Word[]; lineIdx: number; t: number; fps: number; y: number; who?: string }> = ({ words, lineIdx, t, fps, y, who }) => {
   const ws = words.filter((w) => w.line === lineIdx);
   if (!ws.length) return null;
   const chunks: Word[][] = [];
@@ -212,7 +216,13 @@ export const NoirCaptions: React.FC<{ words: Word[]; lineIdx: number; t: number;
   if (cur.length) chunks.push(cur);
   const chunk = [...chunks].reverse().find((c) => c[0].start <= t + 0.02) ?? chunks[0];
   const k = spring({ frame: Math.round((t - chunk[0].start) * fps), fps, config: { damping: 18, stiffness: 200 } });
+  const sp = who ? SPEAKERS[who] : undefined;
   return (
+    <>
+    {sp && (
+      <div style={{ position: "absolute", left: 0, width: W, top: y - 56, textAlign: "center", fontFamily: "Mont", fontWeight: 800,
+        fontSize: 28, letterSpacing: 6, color: sp[1], textShadow: "0 2px 12px rgba(0,0,0,0.9)" }}>{sp[0]}</div>
+    )}
     <div style={{ position: "absolute", left: 60, right: 60, top: y, display: "flex", justifyContent: "center", gap: 20,
       opacity: Math.min(1, k * 1.4), transform: `translateY(${(1 - k) * 18}px)` }}>
       {chunk.map((w, i) => (
@@ -223,6 +233,7 @@ export const NoirCaptions: React.FC<{ words: Word[]; lineIdx: number; t: number;
         }}>{w.w.replace(/ —$/, "").replace(/[«»]/g, "")}</span>
       ))}
     </div>
+    </>
   );
 };
 

@@ -192,3 +192,57 @@ export const Handle: React.FC<{ text: string }> = ({ text }) =>
   ) : null;
 
 export type { Timings };
+
+// ---------------- стиль noir (психология) ----------------
+const NOIR_RED = "#ff4757";
+
+/** Субтитры noir: 1–2 слова, строчные, спокойный белый; ключевые слова — красные. */
+export const NoirCaptions: React.FC<{ words: Word[]; lineIdx: number; t: number; fps: number; y: number }> = ({ words, lineIdx, t, fps, y }) => {
+  const ws = words.filter((w) => w.line === lineIdx);
+  if (!ws.length) return null;
+  const chunks: Word[][] = [];
+  let cur: Word[] = [];
+  for (const w of ws) {
+    cur.push(w);
+    if (cur.length === 2 || /[.,:;!?»—]$/.test(w.w)) {
+      chunks.push(cur);
+      cur = [];
+    }
+  }
+  if (cur.length) chunks.push(cur);
+  const chunk = [...chunks].reverse().find((c) => c[0].start <= t + 0.02) ?? chunks[0];
+  const k = spring({ frame: Math.round((t - chunk[0].start) * fps), fps, config: { damping: 18, stiffness: 200 } });
+  return (
+    <div style={{ position: "absolute", left: 60, right: 60, top: y, display: "flex", justifyContent: "center", gap: 20,
+      opacity: Math.min(1, k * 1.4), transform: `translateY(${(1 - k) * 18}px)` }}>
+      {chunk.map((w, i) => (
+        <span key={i} style={{
+          fontFamily: "Mont", fontWeight: 700, fontSize: 64, lineHeight: 1.1, textTransform: "lowercase",
+          color: w.hl ? NOIR_RED : "#fff", opacity: t >= w.start - 0.03 ? 1 : 0.35,
+          textShadow: "0 4px 24px rgba(0,0,0,0.9), 0 2px 4px rgba(0,0,0,0.8)",
+        }}>{w.w.replace(/ —$/, "").replace(/[«»]/g, "")}</span>
+      ))}
+    </div>
+  );
+};
+
+/** Заголовок-хук: маленький кикер и две строки, вторая красная. Показ на первых фразах. */
+export const TitleHeader: React.FC<{ kicker: string; title: string; t: number; until: number; fps: number }> = ({ kicker, title, t, until, fps }) => {
+  if (!title || t > until + 0.5) return null;
+  const [a, b = ""] = title.split("|");
+  const inK = spring({ frame: Math.round(t * fps), fps, config: { damping: 20, stiffness: 160 } });
+  const out = Math.max(0, Math.min(1, (until + 0.5 - t) / 0.5));
+  const line = Math.max(0, Math.min(1, (t - 0.25) / 0.5));
+  return (
+    <>
+    <div style={{ position: "absolute", top: 0, left: 0, width: W, height: 460, opacity: out,
+      background: "linear-gradient(rgba(8,9,12,0.95) 0%, rgba(8,9,12,0.85) 60%, rgba(8,9,12,0) 100%)" }} />
+    <div style={{ position: "absolute", top: 120, left: 0, width: W, textAlign: "center", opacity: inK * out, transform: `translateY(${(1 - inK) * -20}px)` }}>
+      {kicker && <div style={{ fontFamily: "Mont", fontWeight: 700, fontSize: 30, letterSpacing: 10, color: "#9a9daa", textTransform: "uppercase", marginBottom: 18 }}>{kicker}</div>}
+      <div style={{ fontFamily: "Mont", fontWeight: 900, fontSize: 58, lineHeight: 1.15, color: "#fff" }}>{a}</div>
+      <div style={{ fontFamily: "Mont", fontWeight: 900, fontSize: 58, lineHeight: 1.15, color: NOIR_RED }}>{b}</div>
+      <div style={{ margin: "18px auto 0", height: 6, width: 220 * line, background: NOIR_RED, borderRadius: 3 }} />
+    </div>
+    </>
+  );
+};

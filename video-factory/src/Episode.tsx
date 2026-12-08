@@ -3,7 +3,7 @@ import { AbsoluteFill, Audio, interpolate, staticFile, useCurrentFrame, useVideo
 import "./fonts";
 import { SCENE_SETS } from "./scenes";
 import { H, Timings, W } from "./types";
-import { Captions, Gauge, Handle, keyed, Outro, RuleCard, SceneCounter, Thermo, TimerPill } from "./ui/Overlays";
+import { Captions, Gauge, Handle, keyed, NoirCaptions, Outro, RuleCard, SceneCounter, Thermo, TimerPill, TitleHeader } from "./ui/Overlays";
 
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 
@@ -44,6 +44,24 @@ export const Episode: React.FC<{ timings: Timings }> = ({ timings }) => {
   const ruleNo = lines.slice(0, idx + 1).filter((l) => l.rule).length;
   const captionY = line.scene === "choice" ? 1420 : line.scene === "mouth" ? 1560 : line.scene === "bluelips" ? 1660 : 1440;
 
+  const sfxVolume = timings.sfxVolume ?? 0.55;
+
+  // noir: плавная камера живёт внутри сцены, без таймеров/правил, тихие субтитры, заголовок-хук
+  if (timings.style === "noir") {
+    return (
+      <AbsoluteFill style={{ backgroundColor: "#000", overflow: "hidden" }}>
+        <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`}>
+          <Scene line={line} lt={lt} st={st} t={t} lineInScene={idx - sceneStart} />
+        </svg>
+        <AbsoluteFill style={{ background: "radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 45%, rgba(0,0,0,0.7) 100%)" }} />
+        <TitleHeader kicker={timings.kicker ?? ""} title={timings.title} t={t} until={lines[Math.min(1, lines.length - 1)].end} fps={fps} />
+        <NoirCaptions words={words} lineIdx={idx} t={t} fps={fps} y={1560} />
+        <Audio src={staticFile(`${timings.slug}/voice.wav`)} />
+        <Audio src={staticFile(`${timings.slug}/sfx.wav`)} volume={sfxVolume} />
+      </AbsoluteFill>
+    );
+  }
+
   return (
     <AbsoluteFill style={{ backgroundColor: "#000", overflow: "hidden" }}>
       <AbsoluteFill style={{ transform: `translate(${sx}px, ${sy}px) scale(${punch * push})` }}>
@@ -63,7 +81,7 @@ export const Episode: React.FC<{ timings: Timings }> = ({ timings }) => {
         : <Captions words={words} lineIdx={idx} t={t} fps={fps} y={captionY} />}
       <Handle text={timings.handle} />
       <Audio src={staticFile(`${timings.slug}/voice.wav`)} />
-      <Audio src={staticFile(`${timings.slug}/sfx.wav`)} volume={0.55} />
+      <Audio src={staticFile(`${timings.slug}/sfx.wav`)} volume={sfxVolume} />
     </AbsoluteFill>
   );
 };

@@ -1,8 +1,8 @@
 import { continueRender, delayRender, staticFile } from "remotion";
 
-// Montserrat 800/900, кириллица + латиница (цифры). Ждём загрузки до первого кадра.
+// Montserrat 600–900, кириллица + латиница (цифры). Ждём загрузки до первого кадра.
 const handle = delayRender("fonts");
-const faces = (["800", "900"] as const).flatMap((w) => [
+const faces = (["600", "700", "800", "900"] as const).flatMap((w) => [
   new FontFace("Mont", `url(${staticFile(`fonts/montserrat-cyrillic-${w}-normal.woff2`)}) format("woff2")`, {
     weight: w, unicodeRange: "U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116",
   }),

@@ -16,6 +16,10 @@ export type Line = {
   focus?: "A" | "B";
   final?: boolean;
   poison?: boolean;
+  // стиль noir
+  beat?: string;
+  tag?: string;
+  bubble?: string;
 };
 
 export type Word = { w: string; start: number; end: number; line: number; hl: boolean };
@@ -25,6 +29,9 @@ export type Timings = {
   title: string;
   handle: string;
   sceneSet: string;
+  style?: "survival" | "noir";
+  kicker?: string;
+  sfxVolume?: number;
   gaugeLabel: string;
   gaugeType?: "dial" | "thermo";
   gaugeRange?: [number, number] | null;

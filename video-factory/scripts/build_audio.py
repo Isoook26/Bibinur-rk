@@ -392,6 +392,37 @@ def whistle(dur=1.6):
     return (tone * 0.4 + breath) * np.minimum(1, tt / 0.15) * np.clip((dur - tt) / 0.4, 0, 1) * 0.5
 
 
+def music_bed(total: float) -> np.ndarray:
+    """Тихая подложка: мягкий пэд Am–F–C–G + редкие «капли» арпеджио. Свой синтез, без чужих треков."""
+    n = int(total * SR)
+    t = np.arange(n) / SR
+    hz = lambda m: 440.0 * 2 ** ((m - 69) / 12)
+    chords = [(57, 60, 64), (53, 57, 60), (48, 55, 64), (55, 59, 62)]  # Am F C G
+    bar = 4.0
+    out = np.zeros(n)
+    for k in range(int(total / bar) + 2):
+        notes = chords[k % 4]
+        a, b = int(max(0, (k * bar - 0.6)) * SR), int(min(total, (k + 1) * bar + 0.6) * SR)
+        if a >= n:
+            break
+        tt = t[a:b] - k * bar
+        envl = np.clip((tt + 0.6) / 1.2, 0, 1) * np.clip(((bar + 0.6) - tt) / 1.2, 0, 1)
+        sig = sum(np.sin(2 * np.pi * hz(m) * t[a:b]) + 0.25 * np.sin(2 * np.pi * 2 * hz(m) * t[a:b]) for m in notes)
+        sig += 0.8 * np.sin(2 * np.pi * hz(notes[0] - 24) * t[a:b])
+        out[a:b] += sig * envl * 0.12
+        for j in range(8):  # арпеджио восьмыми, очень тихо
+            at = k * bar + j * 0.5
+            m = notes[j % 3] + 12
+            i0 = int(at * SR)
+            if i0 >= n:
+                break
+            seg = int(0.45 * SR)
+            ts = np.arange(min(seg, n - i0)) / SR
+            out[i0:i0 + len(ts)] += np.sin(2 * np.pi * hz(m) * ts) * np.exp(-ts / 0.18) * 0.05
+    out = lp(out, 2500)
+    return out * np.clip(t / 1.5, 0, 1)
+
+
 def build_sfx(lines: list[dict], total: float, ambience: str = "volcano") -> np.ndarray:
     n = int(total * SR)
     buf = np.zeros(n)
@@ -399,7 +430,9 @@ def build_sfx(lines: list[dict], total: float, ambience: str = "volcano") -> np.
     rumble = lp(np.cumsum(rng.standard_normal(n)) * 0.002, 90)
     rumble /= np.max(np.abs(rumble)) + 1e-9
     grow = 0.35 + 0.65 * (t / total)
-    if ambience == "volcano":  # низкий гул вулкана, нарастает к финалу
+    if ambience == "music":
+        buf += music_bed(total)
+    elif ambience == "volcano":  # низкий гул вулкана, нарастает к финалу
         buf += rumble * 0.22 * grow
     else:  # тихий «комнатный» фон: тревожно, но не гудит
         buf += rumble * 0.08 * grow + bp(rng.standard_normal(n), 150, 900) * 0.006
@@ -555,6 +588,9 @@ def finish(ep, slug, out, voice, lines, words, total, scene_set) -> None:
         "title": ep.get("title", ""),
         "handle": ep.get("handle", ""),
         "sceneSet": scene_set,
+        "style": ep.get("style", "survival"),
+        "kicker": ep.get("kicker", ""),
+        "sfxVolume": ep.get("sfxVolume", 0.55),
         "gaugeLabel": ep.get("gaugeLabel", ""),
         "gaugeType": ep.get("gaugeType", "dial"),
         "gaugeRange": ep.get("gaugeRange"),

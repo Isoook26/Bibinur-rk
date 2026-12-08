@@ -61,3 +61,10 @@ npx remotion studio         # живой просмотр в браузере
 ## Требования
 Node 22, Python 3 + numpy + scipy, ffmpeg, RHVoice (`apt install rhvoice rhvoice-russian`).
 Путь к браузеру — в `remotion.config.ts`.
+
+## Стиль noir (психология / отношения)
+`"style": "noir"` в episode.json: тёмная комната, свой минималистичный дуэт (`src/noir/Figure.tsx`),
+тихие субтитры по 1–2 слова, заголовок-хук (`title` с `|` — вторая строка красная, `kicker` — надпись над ним).
+Без таймера, шкалы и карточек правил. `"ambience": "music"` — фоновая подложка, громкость `sfxVolume` (0.22).
+Поля строки: `beat` (кадр сцены, см. `BEATS` в `src/scenes/gottman.tsx`), `tag` (плашка), `bubble` (реплика героя).
+Пример: `episodes/gottman`.

@@ -4,3 +4,4 @@ out/
 public/*/
 !public/fonts/
 src/registry.generated.ts
+__pycache__/

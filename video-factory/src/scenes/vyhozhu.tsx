@@ -43,6 +43,7 @@ const BEATS: Record<string, Beat> = {
   redo3: B(c(620, -1, "stand", "neutral", "ticket"), c(330, 1, "stand", "happy", "ticket")),
 };
 const ORDER = ["friends", "friendsGo", "arrive", "ask", "admit", "why", "criticism", "defense", "defense2", "peek", "contempt", "notice", "wall", "narr", "rewind", "redo1", "redo2", "redo3"];
+const SPEAKER: Record<string, string> = { she: "she", he: "he", fr: "friend", frd: "friend", fr2: "" }; // ключ фигуры -> who
 const HORSEMEN: [string, string][] = [["criticism", "КРИТИКА"], ["defense", "ЗАЩИТА"], ["contempt", "ПРЕЗРЕНИЕ"], ["notice", "СТЕНА"]];
 
 // ---------------------------------------------------------------- общие детали
@@ -133,7 +134,7 @@ const Room: React.FC = () => (
   </g>
 );
 
-const Call: React.FC<SceneProps> = ({ line, lt, t }) => {
+const Call: React.FC<SceneProps> = ({ line, lt, t, talk = 0 }) => {
   const sheTalks = line.beat === "callShe";
   return (
     <g>
@@ -141,7 +142,7 @@ const Call: React.FC<SceneProps> = ({ line, lt, t }) => {
       {/* верх: она у кинотеатра */}
       <g>
         <Street t={t} />
-        <Figure x={430} y={860} s={0.82} dir={1} pose="call" mood={sheTalks ? "worried" : "neutral"} woman hold="tickets" t={t} />
+        <Figure x={430} y={860} s={0.82} dir={1} pose="call" mood={sheTalks ? "worried" : "neutral"} woman hold="tickets" talk={sheTalks ? talk : 0} t={t} />
         <rect x={0} y={0} width={1080} height={920} fill="#000" opacity={sheTalks ? 0 : 0.45} />
         <Pill text="у кинотеатра" x={210} y={190} k={1} size={28} dot={false} />
       </g>
@@ -149,7 +150,7 @@ const Call: React.FC<SceneProps> = ({ line, lt, t }) => {
       {/* низ: он дома, в носках */}
       <g>
         <Room />
-        <Figure x={480} y={1440} s={0.82} dir={1} pose="call" mood="neutral" feetColor="#d9534f" hold="hoodie" t={t + 0.7} />
+        <Figure x={480} y={1440} s={0.82} dir={1} pose="call" mood="neutral" feetColor="#d9534f" hold="hoodie" talk={sheTalks ? 0 : talk} t={t + 0.7} />
         <rect x={0} y={924} width={1080} height={596} fill="#000" opacity={sheTalks ? 0.45 : 0} />
         <Pill text="он — ещё дома" x={210} y={985} k={1} size={28} dot={false} />
       </g>
@@ -328,7 +329,7 @@ const PhoneCard: React.FC<{ lt: number }> = ({ lt }) => {
   );
 };
 
-const Lobby: React.FC<SceneProps> = ({ line, lt, t }) => {
+const Lobby: React.FC<SceneProps> = ({ line, lt, t, talk = 0 }) => {
   const beat = line.beat ?? "friends";
   const dur = line.end - line.start;
   const i = ORDER.indexOf(beat);
@@ -346,7 +347,8 @@ const Lobby: React.FC<SceneProps> = ({ line, lt, t }) => {
   const fig = (p: C & { walk: number }, extra: Partial<React.ComponentProps<typeof Figure>>, key: string, phase = 0) =>
     p.vis > 0.01 ? (
       <g key={key} opacity={p.vis}>
-        <Figure x={p.x} y={FLOOR} dir={p.dir} pose={p.pose} mood={p.mood} hold={p.hold} walk={p.walk} t={t + phase} {...extra} />
+        <Figure x={p.x} y={FLOOR} dir={p.dir} pose={p.pose} mood={p.mood} hold={p.hold} walk={p.walk} t={t + phase}
+          talk={line.who === SPEAKER[key] ? talk : 0} {...extra} />
       </g>
     ) : null;
   const friendInDoor = beat === "peek" || beat === "contempt" || beat === "notice";

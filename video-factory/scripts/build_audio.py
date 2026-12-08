@@ -508,6 +508,38 @@ def build_sfx(lines: list[dict], total: float, ambience: str = "volcano") -> np.
     fade = np.clip((total - t) / 0.8, 0, 1)
     return buf * fade
 
+def forced_align(mp3: bytes, text: str, cache: Path) -> list[tuple[float, float]]:
+    """ElevenLabs Forced Alignment: точное время слов по реальному звуку (кэшируется)."""
+    key = hashlib.sha1(mp3 + text.encode()).hexdigest()[:16]
+    cached = cache / f"fa_{key}.json"
+    if cached.exists():
+        res = json.loads(cached.read_text())
+    else:
+        bnd = "----vf" + key
+        body = (f"--{bnd}\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\n{text}\r\n"
+                f"--{bnd}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.mp3\"\r\n"
+                f"Content-Type: audio/mpeg\r\n\r\n").encode() + mp3 + f"\r\n--{bnd}--\r\n".encode()
+        req = urllib.request.Request("https://api.elevenlabs.io/v1/forced-alignment", data=body, method="POST",
+            headers={"Content-Type": f"multipart/form-data; boundary={bnd}",
+                     "xi-api-key": os.environ.get("ELEVENLABS_API_KEY", "proxy-injects-key")})
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                res = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            sys.exit(f"ElevenLabs forced-alignment {e.code}: {e.read().decode(errors='replace')[:400]}")
+        cache.mkdir(parents=True, exist_ok=True)
+        cached.write_text(json.dumps(res, ensure_ascii=False))
+    return [(w["start"], w["end"]) for w in res["words"] if w["text"].strip()]
+
+
+def speech_bounds(a: np.ndarray) -> tuple[float, float]:
+    """Где в дубле реально звучит голос (включая вздохи/смех от тегов)."""
+    fr = int(0.01 * SR)
+    e = np.array([np.sqrt(np.mean(a[j:j + fr] ** 2)) for j in range(0, len(a) - fr, fr)])
+    act = np.where(e > 0.06 * e.max())[0]
+    return act[0] * 0.01, act[-1] * 0.01 + 0.01
+
+
 def dialogue(ep: dict, ep_path: Path, slug: str, out: Path, scene_set: str) -> None:
     """Диалог: каждая реплика — своим голосом (ep.voices[who]), отдельным запросом с кэшем.
     Громкость реплик выравнивается, между ними — паузы (pause у строки или ep.pause)."""
@@ -519,26 +551,26 @@ def dialogue(ep: dict, ep_path: Path, slug: str, out: Path, scene_set: str) -> N
         say = l.get("say", l["text"])
         with tempfile.TemporaryDirectory() as td:
             a, chars, full = eleven_whole([say], {**ep, "voiceId": voices[l["who"]]}, Path(td), ep_path / "tts_cache")
-        mask = tag_mask(full)
-        nz = [k for k in range(len(full)) if not full[k].isspace() and not mask[k]]
-        a0 = max(0.0, chars[nz[0]][1] - 0.04)
-        a1 = min(len(a) / SR, chars[nz[-1]][2] + 0.12)
+            mp3 = (Path(td) / "full.mp3").read_bytes()
+        toks = split_words(l["text"])
+        spans = forced_align(mp3, untag(say).strip(), ep_path / "tts_cache")
+        if len(spans) != len(toks):
+            sys.exit(f"Строка {i + 1}: forced alignment дал {len(spans)} слов, в тексте {len(toks)}")
+        s0, s1 = speech_bounds(a)
+        a0 = max(0.0, min(s0, spans[0][0]) - 0.04)
+        a1 = min(len(a) / SR, max(s1, spans[-1][1]) + 0.08)
         seg = a[int(a0 * SR):int(a1 * SR)].copy()
         rms = float(np.sqrt(np.mean(seg ** 2))) + 1e-9
         seg *= target / rms
         f = int(0.01 * SR)
         seg[:f] *= np.linspace(0, 1, f)
         seg[-f:] *= np.linspace(1, 0, f)
-        toks = split_words(l["text"])
-        spans = span_words(full, chars, 0, len(full), split_words(untag(say)))
-        if not spans or len(spans) != len(toks):
-            spans = proportional(toks, chars[nz[0]][1], chars[nz[-1]][2])
         hl = {norm(h) for h in l.get("hl", [])}
         for w, (x, y) in zip(toks, spans):
             words.append({"w": w, "start": round(pos + x - a0, 3), "end": round(pos + max(y, x + 0.05) - a0, 3), "line": i, "hl": norm(w) in hl})
         line = {k: v for k, v in l.items() if k not in ("say",)}
-        line["start"] = round(pos + chars[nz[0]][1] - a0, 3)
-        line["end"] = round(pos + chars[nz[-1]][2] - a0, 3)
+        line["start"] = round(pos + spans[0][0] - a0, 3)
+        line["end"] = round(pos + spans[-1][1] - a0, 3)
         if l.get("tagWord"):  # момент появления плашки — по слову
             w = next((w for w in words if w["line"] == i and w["w"] == l["tagWord"]), None)
             line["tagAt"] = round(w["start"] - line["start"], 3) if w else 0.0
@@ -682,7 +714,12 @@ def finish(ep, slug, out, voice, lines, words, total, scene_set) -> None:
     sfx = sfx / (np.max(np.abs(sfx)) + 1e-9) * 0.8
     write_wav(out / "sfx.wav", sfx)
 
+    # огибающая голоса 30 к/с — для движения губ
+    fr = SR // 30
+    env = np.array([np.sqrt(np.mean(voice[j:j + fr] ** 2)) for j in range(0, len(voice) - fr, fr)])
+    env = np.clip(env / (np.percentile(env[env > 0.01], 90) + 1e-9 if (env > 0.01).any() else 1), 0, 1)
     timings = {
+        "env": [round(float(v), 2) for v in env],
         "slug": slug,
         "title": ep.get("title", ""),
         "handle": ep.get("handle", ""),

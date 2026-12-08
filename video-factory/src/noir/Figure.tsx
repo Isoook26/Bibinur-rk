@@ -21,6 +21,7 @@ export type FigProps = {
   top?: "body" | "jacket" | "dark";
   feetColor?: string; // носки / обувь
   hold?: Hold;
+  talk?: number; // 0..1 — рот открыт по громкости голоса
 };
 
 const EDGE = "#8f929d";
@@ -55,7 +56,7 @@ const Prop: React.FC<{ kind: Hold; hx: number; hy: number; dir: number }> = ({ k
 /** Свой минималистичный персонаж: гладкая капсула, мягкая полутень, без шарниров. */
 export const Figure: React.FC<FigProps> = ({
   x, y, s = 1, dir = 1, pose = "stand", mood = "neutral", woman, walk = 0, eyeRoll = 0, t,
-  dress: dressKind = "rose", hair = "long", top: topKind = "body", feetColor, hold = null,
+  dress: dressKind = "rose", hair = "long", top: topKind = "body", feetColor, hold = null, talk = 0,
 }) => {
   const seated = pose === "sit" || pose === "phone";
   const breathe = Math.sin(t * 2.2) * 2.5;
@@ -190,7 +191,12 @@ export const Figure: React.FC<FigProps> = ({
             stroke="#2a2c34" strokeWidth={5} strokeLinecap="round" />
         </g>
       ))}
-      <path d={mouth[mood]} transform={`translate(${ex} 0)`} stroke={woman ? "#b83a4d" : "#2a2c34"} strokeWidth={woman ? 6.5 : 4.5} fill="none" strokeLinecap="round" />
+      {talk > 0.12 ? (
+        <ellipse cx={ex} cy={31} rx={11 + 4 * talk} ry={3 + 11 * talk} fill="#3a1b22"
+          stroke={woman ? "#b83a4d" : "#2a2c34"} strokeWidth={woman ? 5 : 4} />
+      ) : (
+        <path d={mouth[mood]} transform={`translate(${ex} 0)`} stroke={woman ? "#b83a4d" : "#2a2c34"} strokeWidth={woman ? 6.5 : 4.5} fill="none" strokeLinecap="round" />
+      )}
       {woman && hair === "long" && <circle cx={-dir * 58} cy={22} r={6} fill="#e8c46a" />}
     </g>
   );

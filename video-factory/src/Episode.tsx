@@ -51,7 +51,8 @@ export const Episode: React.FC<{ timings: Timings }> = ({ timings }) => {
     return (
       <AbsoluteFill style={{ backgroundColor: "#000", overflow: "hidden" }}>
         <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`}>
-          <Scene line={line} lt={lt} st={st} t={t} lineInScene={idx - sceneStart} />
+          <Scene line={line} lt={lt} st={st} t={t} lineInScene={idx - sceneStart}
+            talk={t >= line.start - 0.03 && t <= line.end + 0.05 ? timings.env?.[frame] ?? 0 : 0} />
         </svg>
         <AbsoluteFill style={{ background: "radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 45%, rgba(0,0,0,0.7) 100%)" }} />
         <TitleHeader kicker={timings.kicker ?? ""} title={timings.title} t={t} until={lines[Math.min(1, lines.length - 1)].end} fps={fps} />

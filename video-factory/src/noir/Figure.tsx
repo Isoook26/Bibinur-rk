@@ -71,9 +71,11 @@ export const Figure: React.FC<FigProps> = ({ x, y, s = 1, dir = 1, pose = "stand
     limb(`M ${sx} ${sh} Q ${(sx + hx) / 2 + (sx < 0 ? -10 : 10)} ${(sh + hy) / 2} ${hx} ${hy}`, key, 20);
   const hand = (hx: number, hy: number, key: string) => <circle key={key} cx={hx} cy={hy} r={13} fill={LIMB} stroke={EDGE} strokeWidth={4} />;
   const hang = seated ? 120 : 175;
+  // у неё руки идут вдоль юбки снаружи, иначе кисть «висит» на подоле
+  const hx0 = woman && !seated ? 92 : 48;
   let arms: React.ReactNode[] = [];
   if (pose === "point") {
-    arms = [arm(-dir * 36, -dir * 48, sh + hang, "a1"), hand(-dir * 48, sh + hang, "h1"),
+    arms = [arm(-dir * 36, -dir * hx0, sh + hang, "a1"), hand(-dir * hx0, sh + hang, "h1"),
             arm(dir * 36, dir * 165, sh + 30 + Math.sin(t * 6) * 6, "a2"), hand(dir * 165, sh + 30 + Math.sin(t * 6) * 6, "h2")];
   } else if (pose === "arms") {
     arms = [arm(-36, 26, sh + 88, "a1"), arm(36, -26, sh + 96, "a2"), hand(26, sh + 88, "h1"), hand(-26, sh + 96, "h2")];
@@ -87,11 +89,11 @@ export const Figure: React.FC<FigProps> = ({ x, y, s = 1, dir = 1, pose = "stand
       </g>,
       hand(px - 10, py + 10, "h1"), hand(px + 10, py + 10, "h2")];
   } else if (pose === "reach") {
-    arms = [arm(-dir * 36, -dir * 48, sh + hang, "a1"), hand(-dir * 48, sh + hang, "h1"),
+    arms = [arm(-dir * 36, -dir * hx0, sh + hang, "a1"), hand(-dir * hx0, sh + hang, "h1"),
             arm(dir * 36, dir * 110, sh + 90, "a2"), hand(dir * 110, sh + 90, "h2")];
   } else {
-    arms = [arm(-36, -48 - sw * 20, sh + hang, "a1"), arm(36, 48 + sw * 20, sh + hang, "a2"),
-            hand(-48 - sw * 20, sh + hang, "h1"), hand(48 + sw * 20, sh + hang, "h2")];
+    arms = [arm(-36, -hx0 - sw * 20, sh + hang, "a1"), arm(36, hx0 + sw * 20, sh + hang, "a2"),
+            hand(-hx0 - sw * 20, sh + hang, "h1"), hand(hx0 + sw * 20, sh + hang, "h2")];
   }
 
   // ---- голова
@@ -149,7 +151,7 @@ export const Figure: React.FC<FigProps> = ({ x, y, s = 1, dir = 1, pose = "stand
       {legs}
       {feet}
       {hairBack}
-      {pose === "arms" ? <>{torso}{head}{arms}</> : <>{arms[0]}{torso}{head}{arms.slice(1)}</>}
+      {pose === "arms" || woman ? <>{torso}{head}{arms}</> : <>{arms[0]}{torso}{head}{arms.slice(1)}</>}
     </g>
   );
 };
